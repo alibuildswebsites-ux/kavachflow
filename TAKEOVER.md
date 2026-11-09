@@ -26,7 +26,7 @@ The current repository is a Go 1.26.10 project using Google ADK Go, the Google G
 ### Already present at takeover
 
 - Go service and API, embedded owner dashboard, OIDC/session primitives, control-plane policies, approval broker, gateway and audit repository operations.
-- PostgreSQL repository and migrations through `007-canonical-policy-state`; Redis queue/outbox and quota infrastructure.
+- PostgreSQL repository and migrations through `008-evidence-retention`; Redis queue/outbox and quota infrastructure.
 - Bounded ADK worker, but it currently does not execute task code inside the Docker sandbox.
 - Exa/Jina/Gemini provider adapters, evidence persistence, URL checks, Agent Reach health/doctor integration, and Agent Browser health detection (interactive browser execution remains disabled).
 - Basic scoped memory service, skill registry/scanner, credential-vault primitive, and Docker sandbox runner.
@@ -49,7 +49,7 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 
 | Order | Priority | Status | Existing foundation / exit condition |
 |---:|---|---|---|
-| 0 | Evidence retention | **In progress** | Implementation and local unit/config/runtime smoke tests pass. The tagged PostgreSQL bounded-prune/audit-rollback test is written and compiles but is skipped because no disposable PostgreSQL URL/service is available. Do not advance until that test runs successfully. |
+| 0 | Evidence retention | **Tested locally** | Completed against disposable PostgreSQL 16 and Redis 7: migrations, RLS, bounded deletion, per-record audits, audit-failure rollback, Redis sessions/queue/policy relay. No staging validation claimed. |
 | 1 | Execution isolation | Not started | Runner and policy exist. Exit: bounded workspace storage, validated artifact export, worker integration, cancellation/cleanup and staging proof of cgroups/seccomp/network isolation. |
 | 2 | Parent orchestrator and subagents | Not started | Deterministic graph and worker foundation exist. Exit: delegated workers, parallel scheduling, controlled communication, signed manifests, conflict controls and independent verification. |
 | 3 | Owner dashboard | Not started | Embedded owner view and some approval/control improvements exist. Exit: complete owner management workflows and real-time task/approval/system updates. |
@@ -60,8 +60,8 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 
 ## Priority 0 — Evidence retention
 
-**Status:** In progress.  
-**Current task:** Complete the existing retention skeleton without changing evidence-retention policy on the owner's behalf. The implementation is present and its local behavior is tested; Priority 0 remains open solely for live PostgreSQL transaction/rollback execution.
+**Status:** Tested locally (completed against disposable real services).
+**Current task:** Closed. Implementation, migration, PostgreSQL transaction/rollback test and Redis integration tests all ran and passed against throwaway local service instances. No staging validation is claimed.
 
 ### Design decisions and implementation
 
@@ -76,7 +76,9 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 ### Research sources
 
 - PostgreSQL 18 `DELETE` and `RETURNING`: https://www.postgresql.org/docs/current/sql-delete.html
-- PostgreSQL `SELECT`, row locks and `SKIP LOCKED`: https://www.postgresql.org/docs/current/sql-select.html
+- PostgreSQL `ALTER TABLE` syntax and table ownership: https://www.postgresql.org/docs/17/sql-altertable.html
+- PostgreSQL `SELECT`, `FOR UPDATE`, `SKIP LOCKED` and the required column-level UPDATE privilege: https://www.postgresql.org/docs/current/sql-select.html
+- PostgreSQL row-security behavior: https://www.postgresql.org/docs/17/ddl-rowsecurity.html
 - Go database transaction semantics: https://go.dev/doc/database/execute-transactions
 - Go `context` cancellation: https://pkg.go.dev/context
 - Go `time.Ticker`: https://pkg.go.dev/time#Ticker
@@ -89,20 +91,24 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 - Full `go vet -p 1 ./...`: **PASS**.
 - Full `go test -count=1 -p 1 ./...`: **PASS**.
 - Full `go test -race -count=1 -p 1 ./...`: **PASS**.
-- `go test -count=1 -p 1 -tags=integration -v ./...`: **PASS as a command**, but 4 service-backed cases were skipped: Redis session, Redis policy relay, Redis queue, and PostgreSQL migrations/transactions. The new PostgreSQL retention rollback helper compiled as part of the tagged package but did not execute because the parent PostgreSQL test skipped.
 - `go mod tidy -diff`, `node --check internal/dashboard/app.js`, `gofmt -l` across Go files, and `git diff --check`: **PASS**.
 - Runtime smoke test against a `/tmp` binary: no retention env keeps it disabled; explicit `720h` / `15m` / batch `50` logs it enabled; interval without max age exits non-zero. **PASS**.
-- Live PostgreSQL delete+audit rollback: **NOT VERIFIED**. No service-backed result is claimed.
+- Provisioned test infrastructure after confirming Docker/Podman were unavailable: installed/used the already-present PostgreSQL 16 and Redis 7 packages; initialized a fresh PostgreSQL cluster and database under `/tmp/kavachflow-test-infra`; started PostgreSQL on loopback port 55432 and Redis on loopback port 56379. Test data is disposable and separate from any application database.
+- `go test -count=1 -p 1 -tags=integration -v ./...` with `KAVACHFLOW_REQUIRE_INTEGRATION=1`, `KAVACHFLOW_TEST_DATABASE_URL` and `KAVACHFLOW_REDIS_ADDR`: **PASS** against live PostgreSQL 16 and Redis 7. The PostgreSQL case applied schema plus migrations `002` through `008`, tested restricted migrator/runtime logins and RLS, bounded oldest-first retention, per-record audits and audit-failure rollback. Redis session, policy/audit relay and queue integration tests all executed and passed. No service-backed integration case skipped.
+- The same full tagged suite under the race detector, `go test -race -count=1 -p 1 -tags=integration -v ./...`: **PASS**, no skips.
+- Test-driven live debugging corrected two existing DDL/privilege defects: schema and `002-hardening.sql` had invalid multi-table `ALTER TABLE` statements; PostgreSQL row-locking required `UPDATE` privilege on at least one selected column, so migration `008` grants only `UPDATE(id)` to the runtime role. The tagged integration test then passed on a fresh database.
+- Priority 0 is complete for local implementation and test-infrastructure verification. Staging/production retention behavior is not claimed.
 
-### Open blockers
+### Remaining environment blockers (later priorities)
 
-- **Priority 0 gate:** provide a disposable PostgreSQL database URL (`KAVACHFLOW_TEST_DATABASE_URL`, with a database name containing `test` or `ci`) or a designated test host so the migration/RLS/retention rollback suite can actually run. `psql`, `postgres`, `initdb`, Docker, Podman are unavailable, no listener exists on 5432/6379, and no test DB URL is configured. I did not install a database on the connected host.
-- No PostgreSQL/Redis staging services or designated staging host have been provided in the current environment.
-- No Git remote is configured. Local commits are possible; remote CI cannot be triggered until a remote is configured by the owner.
+- No designated staging host or real staging environment has been provided.
+- No Git remote is configured. Local commits are possible; remote CI/release verification cannot be triggered until a remote is configured by the owner.
+- No real OIDC tenant/MFA policy or cloud KMS/Secret Manager access is configured in this environment.
 
 ## Change log
 
 | Date | Priority | Change | Files touched | Verification |
 |---|---|---|---|---|
 | 2026-11-09 | Step 0 | Created takeover tracker after reading the Codex session and capturing the current repository baseline. | `TAKEOVER.md` | Baseline build, vet and default test suite passed before this file was created. |
-| 2026-11-09 | Priority 0 | Implemented bounded owner-configured retention, PostgreSQL delete+per-source-audit transaction, local-store equivalent, scheduler runtime wiring, config validation, unit and tagged PostgreSQL rollback tests; updated project docs. Committed as `66e68a1`. | `cmd/kavachflow/main.go`, `cmd/kavachflow/retention_config.go`, `cmd/kavachflow/retention_config_test.go`, `internal/evidence/registry.go`, `internal/evidence/retention.go`, `internal/evidence/retention_test.go`, `internal/platform/evidence_retention.go`, `internal/platform/retention_test.go`, `internal/platform/postgres_integration_test.go`, `internal/platform/postgres_retention_integration_test.go`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md`, `TAKEOVER.md` | Build, vet, all default tests, race tests, module consistency, JS syntax, Go formatting, whitespace, config tests and runtime smoke tests passed. PostgreSQL integration/rollback case compiled but was skipped for lack of a test DB; Priority 0 remains in progress. |
+| 2026-11-09 | Priority 0 implementation | Implemented bounded owner-configured retention and test-first unit/integration coverage; initial code commit `66e68a1`. | `cmd/kavachflow/main.go`, `cmd/kavachflow/retention_config.go`, `cmd/kavachflow/retention_config_test.go`, `internal/evidence/registry.go`, `internal/evidence/retention.go`, `internal/evidence/retention_test.go`, `internal/platform/evidence_retention.go`, `internal/platform/retention_test.go`, `internal/platform/postgres_integration_test.go`, `internal/platform/postgres_retention_integration_test.go`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | Local unit/build/vet/race checks passed. PostgreSQL integration initially unavailable; later provisioned disposable services. |
+| 2026-11-09 | Priority 0 live integration fixes | Fixed invalid table-wise RLS DDL in `schema.sql` and `002-hardening.sql`; added narrow row-lock privilege migration `008-evidence-retention.sql`; validated all PostgreSQL and Redis integration cases on real local services. | `infrastructure/database/schema.sql`, `infrastructure/database/migrations/002-hardening.sql`, `infrastructure/database/migrations/008-evidence-retention.sql`, `TAKEOVER.md`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | `go test -count=1 -p 1 -tags=integration -v ./...` **PASS** against fresh PostgreSQL 16 database and Redis 7; no integration skips. Full build, vet, default tests, race tests, and tagged integration race suite passed before commit. |
