@@ -100,6 +100,10 @@ func handleEvent(ctx context.Context, workerQueue *queue.RedisQueue, handler *wo
 		logger.Info("task has an active or recovering execution; leaving event pending", "event_id", event.ID, "task_id", event.TaskID)
 		return
 	}
+	if errors.Is(err, worker.ErrDependenciesPending) {
+		logger.Info("task dependencies are not completed; leaving event pending for recovery", "event_id", event.ID, "task_id", event.TaskID)
+		return
+	}
 	if attempts >= int64(maxAttempts) {
 		if deadErr := workerQueue.DeadLetter(ctx, event, err.Error()); deadErr != nil {
 			logger.Error("dead-letter handoff failed", "event_id", event.ID, "error", deadErr)

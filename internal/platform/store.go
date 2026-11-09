@@ -286,17 +286,91 @@ func (s *Store) GetTask(id string) (Task, bool) {
 	return task, ok
 }
 
+func dependenciesSatisfiedLocked(tasks map[string]Task, task Task) bool {
+	for _, dependencyID := range task.Dependencies {
+		dependency, exists := tasks[dependencyID]
+		if !exists || dependency.Status != "completed" {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) TaskDependenciesSatisfied(ctx context.Context, id string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	task, exists := s.tasks[id]
+	if !exists {
+		return false, ErrNotFound
+	}
+	return dependenciesSatisfiedLocked(s.tasks, task), nil
+}
+
 func (s *Store) ClaimTask(id string, staleBefore time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	task, ok := s.tasks[id]
-	if !ok || (task.Status != "queued" && !(task.Status == "running" && task.UpdatedAt.Before(staleBefore))) {
+	if !ok || !dependenciesSatisfiedLocked(s.tasks, task) || (task.Status != "queued" && !(task.Status == "running" && task.UpdatedAt.Before(staleBefore))) {
 		return false
 	}
 	task.Status = "running"
 	task.UpdatedAt = time.Now().UTC()
 	s.tasks[id] = task
 	return true
+}
+
+// VerifyTaskWithAudit is the owner/reviewer transition that makes a worker
+// result eligible for downstream dependencies. The decision and audit record
+// are written under the same lock in the local development repository.
+func (s *Store) VerifyTaskWithAudit(ctx context.Context, id, decision, note string, event AuditEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	decision = strings.TrimSpace(decision)
+	if decision != "accept" && decision != "reject" {
+		return errors.New("verification decision must be accept or reject")
+	}
+	if len(note) > 1000 {
+		return errors.New("verification note exceeds 1000 bytes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	task, exists := s.tasks[id]
+	if !exists {
+		return ErrNotFound
+	}
+	if task.Status != "awaiting_verification" {
+		return ErrConflict
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if decision == "accept" {
+		task.Status = "completed"
+	} else {
+		task.Status = "rejected"
+	}
+	task.UpdatedAt = time.Now().UTC()
+	s.tasks[id] = task
+	if event.Actor == "" {
+		event.Actor = "owner"
+	}
+	if event.TaskID == "" {
+		event.TaskID = id
+	}
+	if event.AgentID == "" {
+		event.AgentID = task.AgentID
+	}
+	if event.Action == "" {
+		event.Action = "task.verified"
+	}
+	event.Decision = decision
+	event.Result = note
+	appendAuditLocked(s, event)
+	return nil
 }
 
 func (s *Store) UpdateTaskStatus(id, status string) bool {

@@ -9,6 +9,7 @@ Implemented:
 - Modular Go service using explicit constructor wiring.
 - Embedded owner dashboard at `/`.
 - Unauthenticated `GET /healthz` liveness and `/readyz` dependency readiness; `/api/overview`, `/api/agents`, `/api/tasks`, `/api/approvals`, `/api/memory`, `/api/skills`, `/api/permissions`, `/api/audit` and `/api/quota` require API authentication.
+- Owner-only task verification at `POST /api/tasks/{id}/verification`. Tasks remain `awaiting_verification` until the owner accepts or rejects the result; dependencies are claim-gated and unblock only when every prerequisite is `completed`.
 - Owner-token protected mutation routes for tasks, agents, approvals, memory, skills, permissions and the global kill switch.
 - `POST /api/web/search`.
 - `POST /api/web/fetch`.
@@ -20,7 +21,7 @@ Implemented:
 - Jina Reader known-URL adapter.
 - Agent Reach `doctor --json` capability adapter.
 - Agent Browser health detection; interactive browser execution remains disabled until sandbox policy is configured.
-- Default-deny permissions, exact expiring approvals, scoped memory with secret rejection, project quota ledger, audit events, worker dependency graph and conflict detection.
+- Default-deny permissions, exact expiring approvals, scoped memory with secret rejection, project quota ledger, audit events, dependency-aware task claims and owner-audited result verification. Full signed subagent delegation and conflict-controlled collaboration remain in progress.
 - URL validation including reserved IP ranges and DNS answers, blocked provider redirects, content-size limits and SHA-256 content hashes.
 - Provider `Retry-After` delta-seconds/HTTP-date propagation through fallback, worker retry scheduling and API responses.
 - Provider fallback behavior, API tests, race tests and security-focused unit tests.
@@ -44,7 +45,7 @@ Production validation still remaining:
 - Evidence claim checks are exact case-insensitive substring checks, not semantic entailment verification; bulk project/agent deletion and a representative search-quality/citation benchmark remain open. Retention is disabled unless an explicit maximum age is configured; bounded deletion and audit-failure rollback passed against disposable PostgreSQL 16. Evidence-list requests are limited to 100 rows per page.
 - Designated staging validation of rootless worker execution, delegated cgroup controllers, cleanup under daemon restart, artifact storage durability and network isolation. Interactive browser isolation remains disabled.
 - Host file editing and host-terminal tools remain disabled. `sandbox_exec` is a separate network-disabled disposable-container command tool; its output is returned as immutable artifact references. Owner-facing artifact download/presentation and project-repository/worktree integration are still pending.
-- The worker runs bounded ADK tasks with durable sessions, gateway-bound search and known-URL extraction; task results remain `awaiting_verification` until an independent verifier confirms them. The worker process exits if its database, Gemini credentials or shared control state are unavailable.
+- The worker runs bounded ADK tasks with durable sessions, gateway-bound search and known-URL extraction. Task results remain `awaiting_verification` until the owner accepts or rejects them through the verification endpoint; dependent tasks cannot be claimed until all prerequisites are accepted. Automated independent verification, signed subagent delegation and parent result aggregation are still pending. The worker process exits if its database, Gemini credentials or shared control state are unavailable.
 - Gemini requests are checked against a shared Redis project ledger before dispatch. This is a local estimate/reservation, not Google's authoritative remaining-quota meter; configure limits from AI Studio and expect provider 429s to remain possible.
 - Emergency policy state is read and changed through the shared PostgreSQL repository by both API and worker processes. Database errors deny execution; Redis is not authoritative for kill/revocation state.
 - OpenTelemetry exporter/collector wiring.
@@ -102,6 +103,9 @@ curl -X POST http://127.0.0.1:8080/api/web/fetch \
 curl -X POST http://127.0.0.1:8080/api/tasks \
   -H 'Authorization: Bearer dev-owner-token' -H 'Content-Type: application/json' \
   -d '{"objective":"research Go agent runtimes"}'
+curl -X POST http://127.0.0.1:8080/api/tasks/TASK_ID/verification \
+  -H 'Authorization: Bearer dev-owner-token' -H 'Content-Type: application/json' \
+  -d '{"decision":"accept","note":"Reviewed acceptance criteria and evidence."}'
 ```
 
 ## Configuration

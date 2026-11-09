@@ -431,7 +431,7 @@ CREATE POLICY schema_migrations_control_plane ON schema_migrations USING (curren
 		t.Fatalf("create task: %v", err)
 	}
 	if !runtime.ClaimTask(task.ID, time.Now().Add(-time.Minute)) {
-		t.Fatal("runtime role failed to claim task")
+		t.Fatalf("runtime role failed to claim task: %v", runtime.Error())
 	}
 	collision := MemoryRecord{ID: "ci-existing-memory-" + suffix, Scope: "task-private", Category: "test", Content: "existing", Creator: "test", SourceTask: task.ID, Confidence: 0.5, Version: 1, Status: "active", CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	runtime.PutMemory(collision)
@@ -472,6 +472,38 @@ CREATE POLICY schema_migrations_control_plane ON schema_migrations USING (curren
 	}
 	if current, ok := runtime.GetTask(task.ID); !ok || current.Status != "awaiting_verification" {
 		t.Fatalf("task completion status = %+v, found=%t", current, ok)
+	}
+	child, err := runtime.CreateTaskWithOutbox(ctx, Task{Objective: "must wait for verified parent", AgentID: "parent-orchestrator", Dependencies: []string{task.ID}})
+	if err != nil {
+		t.Fatalf("create dependent task: %v", err)
+	}
+	if ready, err := runtime.TaskDependenciesSatisfied(ctx, child.ID); err != nil || ready {
+		t.Fatalf("dependency readiness while parent awaits verification = %v err=%v", ready, err)
+	}
+	if runtime.ClaimTask(child.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("PostgreSQL allowed child claim before parent verification")
+	}
+	if _, err := admin.pool.Exec(ctx, `revoke insert on audit_events from kavachflow_runtime`); err != nil {
+		t.Fatalf("disable audit insertion for verification rollback: %v", err)
+	}
+	verifyErr := runtime.VerifyTaskWithAudit(ctx, task.ID, "accept", "this audit must fail", AuditEvent{Actor: "owner", TaskID: task.ID, Action: "task.verified"})
+	if verifyErr == nil {
+		t.Fatal("task verification succeeded without audit insertion permission")
+	}
+	if current, ok := runtime.GetTask(task.ID); !ok || current.Status != "awaiting_verification" {
+		t.Fatalf("failed verification audit changed task state: %+v found=%t", current, ok)
+	}
+	if _, err := admin.pool.Exec(ctx, `grant insert on audit_events to kavachflow_runtime`); err != nil {
+		t.Fatalf("restore audit insertion after verification rollback: %v", err)
+	}
+	if err := runtime.VerifyTaskWithAudit(ctx, task.ID, "accept", "owner reviewed output", AuditEvent{Actor: "owner", TaskID: task.ID, Action: "task.verified"}); err != nil {
+		t.Fatalf("accept verified task: %v", err)
+	}
+	if ready, err := runtime.TaskDependenciesSatisfied(ctx, child.ID); err != nil || !ready {
+		t.Fatalf("dependency readiness after owner acceptance = %v err=%v", ready, err)
+	}
+	if !runtime.ClaimTask(child.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("PostgreSQL did not unblock child after owner accepted parent")
 	}
 
 	testPostgresEvidenceRetention(t, ctx, admin, runtime, suffix)

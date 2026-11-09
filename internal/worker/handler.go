@@ -19,8 +19,9 @@ import (
 )
 
 var (
-	ErrUnsupportedEvent = errors.New("unsupported worker event")
-	ErrTaskInProgress   = errors.New("task is already running")
+	ErrUnsupportedEvent    = errors.New("unsupported worker event")
+	ErrTaskInProgress      = errors.New("task is already running")
+	ErrDependenciesPending = errors.New("task dependencies are not completed")
 )
 
 type Handler struct {
@@ -50,10 +51,24 @@ func (h *Handler) Handle(ctx context.Context, event queue.Event) (resultErr erro
 	if !ok {
 		return platform.ErrNotFound
 	}
-	if task.Status == "awaiting_verification" || task.Status == "completed" {
+	if task.Status == "awaiting_verification" || task.Status == "completed" || task.Status == "rejected" {
 		return nil
 	}
+	dependenciesReady, err := h.Store.TaskDependenciesSatisfied(ctx, task.ID)
+	if err != nil {
+		return fmt.Errorf("check task dependencies: %w", err)
+	}
+	if !dependenciesReady {
+		return ErrDependenciesPending
+	}
 	if !h.Store.ClaimTask(task.ID, time.Now().UTC().Add(-25*time.Minute)) {
+		dependenciesReady, err = h.Store.TaskDependenciesSatisfied(ctx, task.ID)
+		if err != nil {
+			return fmt.Errorf("recheck task dependencies: %w", err)
+		}
+		if !dependenciesReady {
+			return ErrDependenciesPending
+		}
 		return ErrTaskInProgress
 	}
 	defer func() {

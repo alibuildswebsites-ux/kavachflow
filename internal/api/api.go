@@ -111,6 +111,7 @@ func (s *Server) Handler(service *webintel.Service, health []webintel.HealthProv
 	mux.HandleFunc("POST /api/agents", s.requireOwner(s.createAgent))
 	mux.HandleFunc("GET /api/tasks", s.tasks)
 	mux.HandleFunc("POST /api/tasks", s.requireOwner(s.createTask))
+	mux.HandleFunc("POST /api/tasks/{id}/verification", s.requireOwner(s.verifyTask))
 	mux.HandleFunc("GET /api/approvals", s.approvals)
 	mux.HandleFunc("POST /api/approvals", s.requireOwner(s.createApproval))
 	mux.HandleFunc("POST /api/approvals/{id}/decision", s.requireOwner(s.decideApproval))
@@ -308,6 +309,50 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, http.StatusCreated, task)
 }
+
+type taskVerificationInput struct {
+	Decision string `json:"decision"`
+	Note     string `json:"note,omitempty"`
+}
+
+func (s *Server) verifyTask(w http.ResponseWriter, r *http.Request) {
+	var input taskVerificationInput
+	if err := decode(r, &input); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(input.Note) > 1000 {
+		writeErr(w, http.StatusBadRequest, errors.New("verification note must be at most 1000 bytes"))
+		return
+	}
+	if input.Decision != "accept" && input.Decision != "reject" {
+		writeErr(w, http.StatusBadRequest, errors.New("verification decision must be accept or reject"))
+		return
+	}
+	event := platform.AuditEvent{Actor: "owner", TaskID: r.PathValue("id"), Action: "task.verified", Decision: input.Decision, Result: input.Note}
+	if err := s.Store.VerifyTaskWithAudit(r.Context(), r.PathValue("id"), input.Decision, input.Note, event); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, platform.ErrNotFound) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, platform.ErrConflict) {
+			status = http.StatusConflict
+		} else if s.persistenceError() != nil {
+			status = http.StatusServiceUnavailable
+		}
+		writeErr(w, status, err)
+		return
+	}
+	if err := s.persistenceError(); err != nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("persistent task verification failed"))
+		return
+	}
+	status := "completed"
+	if input.Decision == "reject" {
+		status = "rejected"
+	}
+	write(w, http.StatusOK, map[string]string{"task_id": r.PathValue("id"), "status": status})
+}
+
 func (s *Server) approvals(w http.ResponseWriter, _ *http.Request) {
 	write(w, http.StatusOK, s.Store.Approvals())
 }

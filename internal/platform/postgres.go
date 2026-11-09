@@ -74,6 +74,7 @@ func (s *PostgresStore) SchemaReady(ctx context.Context) error {
 		   and to_regclass('public.evidence_sources') is not null
 		   and to_regclass('public.control_policy_state') is not null
 		   and exists (select 1 from schema_migrations where version = '007-canonical-policy-state')
+			   and exists (select 1 from schema_migrations where version = '009-task-dependency-arrays')
 		from required r
 		left join pg_class c on c.oid = to_regclass('public.' || r.name)
 	`).Scan(&ready)
@@ -251,6 +252,12 @@ func (s *PostgresStore) CreateTask(t Task) Task {
 	t.Status = "queued"
 	t.CreatedAt = time.Now().UTC()
 	t.UpdatedAt = t.CreatedAt
+	if t.Acceptance == nil {
+		t.Acceptance = []string{}
+	}
+	if t.Dependencies == nil {
+		t.Dependencies = []string{}
+	}
 	acceptance, _ := json.Marshal(t.Acceptance)
 	dependencies, _ := json.Marshal(t.Dependencies)
 	ctx, cancel := s.ctx()
@@ -265,6 +272,12 @@ func (s *PostgresStore) CreateTask(t Task) Task {
 // task claims are the idempotency boundary for workers.
 func (s *PostgresStore) CreateTaskWithOutbox(ctx context.Context, t Task) (Task, error) {
 	t.ID, t.Status, t.CreatedAt, t.UpdatedAt = newID(), "queued", time.Now().UTC(), time.Now().UTC()
+	if t.Acceptance == nil {
+		t.Acceptance = []string{}
+	}
+	if t.Dependencies == nil {
+		t.Dependencies = []string{}
+	}
 	acceptance, err := json.Marshal(t.Acceptance)
 	if err != nil {
 		return Task{}, err
@@ -376,12 +389,98 @@ func (s *PostgresStore) GetTask(id string) (Task, bool) {
 	return task, true
 }
 
+func (s *PostgresStore) TaskDependenciesSatisfied(ctx context.Context, id string) (bool, error) {
+	var satisfied bool
+	err := s.pool.QueryRow(ctx, `
+		select exists(select 1 from tasks t where t.id=$1)
+		   and not exists (
+			select 1
+			from tasks t
+			cross join lateral jsonb_array_elements_text(t.dependencies) dep(dependency_id)
+			left join tasks d on d.id=dep.dependency_id
+			where t.id=$1 and (d.id is null or d.status <> 'completed')
+		   )`, id).Scan(&satisfied)
+	if err != nil {
+		s.record(err)
+		return false, err
+	}
+	return satisfied, nil
+}
+
 func (s *PostgresStore) ClaimTask(id string, staleBefore time.Time) bool {
 	ctx, cancel := s.ctx()
 	defer cancel()
-	result, err := s.pool.Exec(ctx, `update tasks set status='running', updated_at=now() where id=$1 and (status='queued' or (status='running' and updated_at < $2))`, id, staleBefore)
+	result, err := s.pool.Exec(ctx, `
+		update tasks t set status='running', updated_at=now()
+		where t.id=$1
+		  and (t.status='queued' or (t.status='running' and t.updated_at < $2))
+		  and not exists (
+			select 1
+			from jsonb_array_elements_text(t.dependencies) dep(dependency_id)
+			left join tasks d on d.id=dep.dependency_id
+			where d.id is null or d.status <> 'completed'
+		  )`, id, staleBefore)
 	s.record(err)
 	return err == nil && result.RowsAffected() == 1
+}
+
+func (s *PostgresStore) VerifyTaskWithAudit(ctx context.Context, id, decision, note string, event AuditEvent) error {
+	decision = strings.TrimSpace(decision)
+	if decision != "accept" && decision != "reject" {
+		return errors.New("verification decision must be accept or reject")
+	}
+	if len(note) > 1000 {
+		return errors.New("verification note exceeds 1000 bytes")
+	}
+	status := "completed"
+	if decision == "reject" {
+		status = "rejected"
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		s.record(err)
+		return err
+	}
+	defer tx.Rollback(ctx)
+	result, err := tx.Exec(ctx, `update tasks set status=$2,updated_at=now() where id=$1 and status='awaiting_verification'`, id, status)
+	if err != nil {
+		s.record(err)
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		var exists bool
+		if queryErr := tx.QueryRow(ctx, `select exists(select 1 from tasks where id=$1)`, id).Scan(&exists); queryErr != nil {
+			s.record(queryErr)
+			return queryErr
+		}
+		if !exists {
+			s.record(ErrNotFound)
+			return ErrNotFound
+		}
+		s.record(ErrConflict)
+		return ErrConflict
+	}
+	if event.Actor == "" {
+		event.Actor = "owner"
+	}
+	if event.TaskID == "" {
+		event.TaskID = id
+	}
+	if event.Action == "" {
+		event.Action = "task.verified"
+	}
+	event.Decision = decision
+	event.Result = note
+	if err := insertAuditTx(ctx, tx, event); err != nil {
+		s.record(err)
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		s.record(err)
+		return err
+	}
+	s.record(nil)
+	return nil
 }
 
 func (s *PostgresStore) UpdateTaskStatus(id, status string) bool {

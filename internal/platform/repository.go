@@ -22,7 +22,9 @@ type Repository interface {
 	MarkOutboxPublished(context.Context, string, string) error
 	HasTask(string) bool
 	GetTask(string) (Task, bool)
+	TaskDependenciesSatisfied(context.Context, string) (bool, error)
 	ClaimTask(string, time.Time) bool
+	VerifyTaskWithAudit(context.Context, string, string, string, AuditEvent) error
 	UpdateTaskStatus(string, string) bool
 	RequeueRunningTask(string) bool
 	CompleteTaskWithMemory(string, MemoryRecord) error

@@ -26,7 +26,7 @@ The current repository is a Go 1.26.10 project using Google ADK Go, the Google G
 ### Already present at takeover
 
 - Go service and API, embedded owner dashboard, OIDC/session primitives, control-plane policies, approval broker, gateway and audit repository operations.
-- PostgreSQL repository and migrations through `008-evidence-retention`; Redis queue/outbox and quota infrastructure.
+- PostgreSQL repository and migrations through `009-task-dependency-arrays`; Redis queue/outbox and quota infrastructure.
 - Bounded ADK worker, but it currently does not execute task code inside the Docker sandbox.
 - Exa/Jina/Gemini provider adapters, evidence persistence, URL checks, Agent Reach health/doctor integration, and Agent Browser health detection (interactive browser execution remains disabled).
 - Basic scoped memory service, skill registry/scanner, credential-vault primitive, and Docker sandbox runner.
@@ -51,7 +51,7 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 |---:|---|---|---|
 | 0 | Evidence retention | **Tested locally** | Completed against disposable PostgreSQL 16 and Redis 7: migrations, RLS, bounded deletion, per-record audits, audit-failure rollback, Redis sessions/queue/policy relay. No staging validation claimed. |
 | 1 | Execution isolation | **Tested locally** | Bounded task workspaces, immutable artifact export, optional default-deny `sandbox_exec` worker integration and live rootless-Docker isolation tests pass. Staging validation and user-facing artifact retrieval remain outstanding. |
-| 2 | Parent orchestrator and subagents | Not started | Deterministic graph and worker foundation exist. Exit: delegated workers, parallel scheduling, controlled communication, signed manifests, conflict controls and independent verification. |
+| 2 | Parent orchestrator and subagents | **In progress** | Dependency-aware claims and owner-audited task verification are implemented/tested locally. Signed delegation manifests, child-task dispatch/aggregation, controlled communication, parallel scheduling and conflict/independent-verifier workflows remain. |
 | 3 | Owner dashboard | Not started | Embedded owner view and some approval/control improvements exist. Exit: complete owner management workflows and real-time task/approval/system updates. |
 | 4 | Web intelligence | Not started | Exa/Jina/Gemini adapters and health integrations exist. Exit: real Agent Reach adapter, isolated browser, 50-query benchmark, quality-aware fallback and network-boundary SSRF/DNS-rebinding validation. |
 | 5 | Skills and memory | Not started | Basic registry/scanner and scoped persistent memory exist. Exit: discovery, immutable pinning, deep scanning/sandbox evaluation, memory proposal/validation/versioning, poisoning and deletion tests. |
@@ -136,6 +136,37 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 - A previous integration attempt reused a PostgreSQL database with tables owned by a prior disposable migration role. The final full suites each used a fresh test database; no application database was changed.
 - **Not validated:** designated staging topology, external egress controls outside the container network namespace, daemon restart during active execution, artifact retention/retrieval UX, or production durability/backup policy.
 
+## Priority 2 — Parent orchestration and subagents (foundation)
+
+**Status:** In progress. The dependency/verification foundation is implemented and tested locally; full subagent delegation is not yet implemented.
+
+### Implemented foundation
+
+1. A task claim is now refused until all declared prerequisite tasks exist and have status `completed`. The gate is checked before execution and atomically in the repository claim operation, including PostgreSQL's `UPDATE ... WHERE NOT EXISTS` predicate. `awaiting_verification` and `rejected` prerequisites do not unblock downstream work.
+2. The owner can accept or reject a task result through `POST /api/tasks/{id}/verification` with `decision` (`accept` or `reject`) and an optional note of at most 1000 bytes. Only an owner-authenticated request can invoke this route.
+3. Verification is one-time and state-bound: only `awaiting_verification` tasks may transition to `completed` or `rejected`. The status change and `task.verified` audit event commit atomically. Audit failure leaves the task pending verification; repeated or out-of-state decisions return a conflict.
+4. Workers classify unfinished dependencies as a recoverable queue condition (`ErrDependenciesPending`) and leave the Redis event pending; they do not consume the task's retry budget or dead-letter it just because a prerequisite has not yet been accepted.
+5. Nil Go dependency slices are persisted as JSON `[]`, not JSON `null`. Migration `009-task-dependency-arrays.sql` repairs existing non-array values and adds a check constraint; worker schema readiness requires this migration before it accepts work.
+
+### Still required for full Priority 2
+
+- Persisted parent-child task linkage and a durable child completion/resume workflow for parent tasks.
+- Ed25519-signed, expiring execution manifests bound to agent/task/tool/memory/model/budget fields; manifest verification before a child run and tool filtering at each gateway-bound handler.
+- Delegation through a parent-only, default-deny ADK tool. Child agents must be owner-created/activated and may receive only owner-granted permissions; parent permissions must never be inherited.
+- Controlled, durable agent messages with sender/recipient/task/nonce/integrity metadata and strict role authorization.
+- Bounded parallel scheduling, distinct workspaces, expiring file ownership claims, overlapping-edit detection and reviewer-controlled merge flow.
+- Independent verification and parent aggregation of accepted child outputs; model-written claims alone are not proof.
+
+### Current verification (2026-11-09)
+
+- TDD red phases were observed for dependency gating, owner verification, and worker pending-dependency classification before implementation.
+- Unit tests for missing/canceled dependency checks, blocked claims, owner accept/reject, duplicate verification, and rejection not unblocking children: **PASS**.
+- API tests for owner-only verification, invalid decisions, note limits, and unblocking a child only after acceptance: **PASS**.
+- Worker tests prove a child is not invoked while a parent is running or awaiting verification; after owner acceptance it proceeds: **PASS**.
+- PostgreSQL 16 tagged integration test on a fresh database verifies restricted runtime-role dependency gating, claim prevention until acceptance, audit-write rollback, and child claim after acceptance: **PASS**.
+- Full `go build -p 1 -buildvcs=false ./...`, `go vet -p 1 ./...`, `go test -count=1 -p 1 ./...`, `go test -race -count=1 -p 1 ./...`, tagged integration, and race-enabled tagged integration suites: **PASS**. Both tagged suites used separate fresh PostgreSQL 16 databases, Redis 7 and the dedicated rootless Docker daemon; no service-backed integration cases were skipped.
+- `go mod tidy -diff`, Go formatting, JavaScript syntax (`node --check internal/dashboard/app.js`) and `git diff --check`: **PASS**.
+
 ## Change log
 
 | Date | Priority | Change | Files touched | Verification |
@@ -144,3 +175,4 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 | 2026-11-09 | Priority 0 implementation | Implemented bounded owner-configured retention and test-first unit/integration coverage; initial code commit `66e68a1`. | `cmd/kavachflow/main.go`, `cmd/kavachflow/retention_config.go`, `cmd/kavachflow/retention_config_test.go`, `internal/evidence/registry.go`, `internal/evidence/retention.go`, `internal/evidence/retention_test.go`, `internal/platform/evidence_retention.go`, `internal/platform/retention_test.go`, `internal/platform/postgres_integration_test.go`, `internal/platform/postgres_retention_integration_test.go`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | Local unit/build/vet/race checks passed. PostgreSQL integration initially unavailable; later provisioned disposable services. |
 | 2026-11-09 | Priority 0 live integration fixes | Fixed invalid table-wise RLS DDL in `schema.sql` and `002-hardening.sql`; added narrow row-lock privilege migration `008-evidence-retention.sql`; validated all PostgreSQL and Redis integration cases on real local services. | `infrastructure/database/schema.sql`, `infrastructure/database/migrations/002-hardening.sql`, `infrastructure/database/migrations/008-evidence-retention.sql`, `TAKEOVER.md`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | `go test -count=1 -p 1 -tags=integration -v ./...` **PASS** against fresh PostgreSQL 16 database and Redis 7; no integration skips. Full build, vet, default tests, race tests, and tagged integration race suite passed before commit. |
 | 2026-11-09 | Priority 1 execution isolation | Added bounded per-run workspaces, validated tar artifact export, content-addressed immutable objects, a no-network rootless Docker runner, owner-authorized `sandbox_exec`, opt-in worker wiring and live integration coverage. Disabled the legacy unbounded bind-mount runner. | `internal/sandbox/workspace.go`, `internal/sandbox/workspace_test.go`, `internal/sandbox/runner.go`, `internal/sandbox/runner_test.go`, `internal/sandbox/runner_integration_test.go`, `internal/agenttools/sandbox_exec.go`, `internal/agenttools/sandbox_exec_test.go`, `internal/agenttools/sandbox_exec_integration_test.go`, `internal/agenttools/lease_context.go`, `internal/agenttools/lease_context_test.go`, `internal/worker/handler.go`, `cmd/agent-worker/main.go`, `cmd/agent-worker/sandbox_config.go`, `cmd/agent-worker/sandbox_config_test.go`, `cmd/agent-worker/sandbox_config_integration_test.go`, `README.md`, `TAKEOVER.md` | Full build, vet, unit, unit-race, tagged integration and tagged integration-race suites **PASS** on fresh PostgreSQL 16 databases, Redis 7 and a dedicated rootless Docker daemon. `go mod tidy -diff`, JS syntax, gofmt and `git diff --check` **PASS**. No staging validation claimed. |
+| 2026-11-09 | Priority 2 foundation | Added dependency-aware task claims, owner-only audited accept/reject verification, worker pending-dependency recovery and migration `009-task-dependency-arrays.sql`. Full signed delegation/manifests/communication/parallelism remain open. | `internal/platform/repository.go`, `internal/platform/store.go`, `internal/platform/postgres.go`, `internal/platform/task_orchestration_test.go`, `internal/platform/postgres_integration_test.go`, `internal/worker/handler.go`, `internal/worker/handler_test.go`, `cmd/agent-worker/main.go`, `internal/api/api.go`, `internal/api/api_test.go`, `infrastructure/database/schema.sql`, `infrastructure/database/migrations/009-task-dependency-arrays.sql`, `README.md`, `TAKEOVER.md` | Targeted unit tests and fresh-PostgreSQL tagged integration test **PASS**. Full repository gates still pending. |

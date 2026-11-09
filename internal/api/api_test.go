@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kavachflow/kavachflow/internal/controlplane"
 	"github.com/kavachflow/kavachflow/internal/evidence"
@@ -361,5 +362,74 @@ func TestTaskCreationStoresDurableDispatchIntent(t *testing.T) {
 	}
 	if count, err := queue.DispatchOutboxOnce(request.Context(), store, dispatcher, 10); err != nil || count != 0 {
 		t.Fatalf("second dispatch count=%d err=%v", count, err)
+	}
+}
+
+func TestOwnerCanVerifyTaskAndDependencyOnlyUnblocksAfterAcceptance(t *testing.T) {
+	store := platform.NewStore()
+	policy := controlplane.NewPolicyEngine(store)
+	server := NewServer(store, policy, controlplane.NewApprovalBroker(store, policy), controlplane.NewMemoryService(store), controlplane.NewQuotaManager(), controlplane.NewSkillRegistry(store))
+	handler := server.Handler(webintel.NewService(nil, nil), nil)
+	parent := store.CreateTask(platform.Task{Objective: "parent", AgentID: "parent-orchestrator"})
+	child := store.CreateTask(platform.Task{Objective: "child", AgentID: "parent-orchestrator", Dependencies: []string{parent.ID}})
+	if !store.ClaimTask(parent.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("parent claim failed")
+	}
+	output := platform.MemoryRecord{ID: "api-parent-output", Scope: "task-private", Category: "agent-output", Content: "parent result", Creator: "parent-orchestrator", SourceTask: parent.ID, Confidence: 0.5, Version: 1, Status: "active"}
+	if err := store.CompleteTaskWithMemoryAndAudit(context.Background(), parent.ID, output, platform.AuditEvent{Actor: "parent-orchestrator", TaskID: parent.ID, Action: "task.agent_output", Decision: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(body string, authenticated bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+parent.ID+"/verification", strings.NewReader(body))
+		if authenticated {
+			req.Header.Set("Authorization", "Bearer dev-owner-token")
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		return recorder
+	}
+	if response := verify(`{"decision":"accept","note":"checked"}`, false); response.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated verification status=%d body=%s", response.Code, response.Body.String())
+	}
+	ready, err := store.TaskDependenciesSatisfied(context.Background(), child.ID)
+	if err != nil || ready {
+		t.Fatalf("child became ready before owner verification = %v err=%v", ready, err)
+	}
+	if response := verify(`{"decision":"accept","note":"checked"}`, true); response.Code != http.StatusOK {
+		t.Fatalf("owner verification status=%d body=%s", response.Code, response.Body.String())
+	}
+	ready, err = store.TaskDependenciesSatisfied(context.Background(), child.ID)
+	if err != nil || !ready {
+		t.Fatalf("child did not unblock after owner acceptance = %v err=%v", ready, err)
+	}
+	if response := verify(`{"decision":"reject"}`, true); response.Code != http.StatusConflict {
+		t.Fatalf("duplicate verification status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestTaskVerificationRejectsInvalidDecisionAndOversizedNote(t *testing.T) {
+	store := platform.NewStore()
+	policy := controlplane.NewPolicyEngine(store)
+	server := NewServer(store, policy, controlplane.NewApprovalBroker(store, policy), controlplane.NewMemoryService(store), controlplane.NewQuotaManager(), controlplane.NewSkillRegistry(store))
+	handler := server.Handler(webintel.NewService(nil, nil), nil)
+	task := store.CreateTask(platform.Task{Objective: "verify", AgentID: "parent-orchestrator"})
+	if !store.ClaimTask(task.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("claim failed")
+	}
+	output := platform.MemoryRecord{ID: "api-invalid-output", Scope: "task-private", Category: "agent-output", Content: "output", Creator: "parent-orchestrator", SourceTask: task.ID, Confidence: 0.5, Version: 1, Status: "active"}
+	if err := store.CompleteTaskWithMemoryAndAudit(context.Background(), task.ID, output, platform.AuditEvent{Actor: "parent-orchestrator", TaskID: task.ID, Action: "task.agent_output", Decision: "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{`{"decision":"maybe"}`, `{"decision":"accept","note":"` + strings.Repeat("x", 1001) + `"}`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+task.ID+"/verification", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer dev-owner-token")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("invalid verification status=%d body=%s", recorder.Code, recorder.Body.String())
+		}
+	}
+	if current, ok := store.GetTask(task.ID); !ok || current.Status != "awaiting_verification" {
+		t.Fatalf("invalid verification changed task: %+v found=%v", current, ok)
 	}
 }

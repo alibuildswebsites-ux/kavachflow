@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS agents (
 CREATE TABLE IF NOT EXISTS tasks (
   id text PRIMARY KEY, objective text NOT NULL, status text NOT NULL,
   agent_id text REFERENCES agents(id), workspace text, acceptance jsonb NOT NULL DEFAULT '[]',
-  dependencies jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+  dependencies jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT tasks_dependencies_array_check CHECK (jsonb_typeof(dependencies) = 'array')
 );
 CREATE TABLE IF NOT EXISTS task_outbox (
   id text PRIMARY KEY, event_type text NOT NULL, task_id text NOT NULL REFERENCES tasks(id),
