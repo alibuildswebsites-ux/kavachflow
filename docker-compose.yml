@@ -1,0 +1,114 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: kavachflow
+      POSTGRES_USER: kavachflow
+      POSTGRES_PASSWORD: ${KAVACHFLOW_DEV_POSTGRES_PASSWORD:-local-only-change-me}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - kavachflow-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kavachflow -d kavachflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - kavachflow-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.migrate
+    environment:
+      DATABASE_URL: postgres://kavachflow:${KAVACHFLOW_DEV_POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/kavachflow?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.api
+    environment:
+      KAVACHFLOW_ENV: development
+      KAVACHFLOW_BIND_ADDR: 0.0.0.0
+      KAVACHFLOW_ALLOW_INSECURE_EXTERNAL_BIND: "true"
+      KAVACHFLOW_DEV_DASHBOARD_SESSION: "true"
+      KAVACHFLOW_OWNER_TOKEN: ${KAVACHFLOW_DEV_OWNER_TOKEN:-dev-owner-token}
+      DATABASE_URL: postgres://kavachflow:${KAVACHFLOW_DEV_POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/kavachflow?sslmode=disable
+      KAVACHFLOW_REDIS_ADDR: redis:6379
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    read_only: true
+    init: true
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+
+  agent-worker:
+    profiles: ["agent"]
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    environment:
+      KAVACHFLOW_ENV: development
+      KAVACHFLOW_REDIS_ADDR: redis:6379
+      KAVACHFLOW_REDIS_STREAM: kavachflow:events
+      KAVACHFLOW_REDIS_GROUP: kavachflow-workers
+      DATABASE_URL: postgres://kavachflow:${KAVACHFLOW_DEV_POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/kavachflow?sslmode=disable
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    read_only: true
+    init: true
+    cpus: 2.0
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+
+volumes:
+  kavachflow-postgres:
+  kavachflow-redis:

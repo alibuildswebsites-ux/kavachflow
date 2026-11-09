@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #e5edf5;
+  background: #0b1220;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input { font: inherit; }
+button { cursor: pointer; }
+.shell { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }
+.nav { padding: 24px; background: #101a2c; border-right: 1px solid #25324a; }
+.brand { margin-bottom: 28px; font-size: 20px; font-weight: 800; }
+.nav button { display: block; width: 100%; padding: 11px 10px; border: 0; border-radius: 8px; background: none; color: #9eb0c8; text-align: left; }
+.nav button.active, .nav button:hover { background: #1b2b46; color: #fff; }
+.main { width: 100%; max-width: 1400px; margin: auto; padding: 30px; }
+.top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }
+.muted, .empty { color: #91a1b8; }
+.grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.card { padding: 18px; border: 1px solid #263651; border-radius: 12px; background: #121e32; }
+.approval-card { margin-bottom: 14px; }
+.approval-card details { margin-top: 12px; color: #c5d2e3; }
+.approval-card summary { cursor: pointer; }
+.approval-card pre { max-height: 320px; overflow: auto; padding: 12px; border-radius: 8px; background: #0b1220; white-space: pre-wrap; overflow-wrap: anywhere; }
+.metric { margin-top: 8px; font-size: 27px; font-weight: 800; }
+.section { margin-top: 22px; }
+.row { display: flex; justify-content: space-between; gap: 14px; padding: 14px 0; border-bottom: 1px solid #263651; }
+.pill { padding: 4px 8px; border-radius: 99px; background: #193b32; color: #83e1be; font-size: 12px; }
+.danger { background: #4d2630; color: #ff9fad; }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: 12px; border-bottom: 1px solid #263651; text-align: left; font-size: 14px; }
+.empty { padding: 32px; text-align: center; }
+.auth { display: flex; gap: 8px; margin-bottom: 18px; }
+.auth input { flex: 1; min-width: 0; padding: 9px; border: 1px solid #263651; border-radius: 8px; background: #0b1220; color: #e5edf5; }
+.auth button, .action { padding: 9px 13px; border: 0; border-radius: 8px; background: #5b7cfa; color: #fff; }
+.auth [hidden] { display: none; }
+@media (max-width: 800px) {
+  .shell { display: block; }
+  .nav { display: flex; gap: 4px; overflow: auto; }
+  .brand { margin: 10px 12px 10px 0; }
+  .nav button { width: auto; white-space: nowrap; }
+  .grid { grid-template-columns: repeat(2, 1fr); }
+  .main { padding: 18px; }
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>KavachFlow Control Plane</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="nav">
+      <div class="brand">KavachFlow</div>
+      <button class="active" data-view="overview">Overview</button>
+      <button data-view="agents">Agents</button>
+      <button data-view="tasks">Tasks</button>
+      <button data-view="approvals">Approvals</button>
+      <button data-view="memory">Memory</button>
+      <button data-view="skills">Skills</button>
+      <button data-view="permissions">Permissions</button>
+      <button data-view="research">Web Research</button>
+      <button data-view="audit">Activity &amp; Audit</button>
+    </aside>
+    <main class="main">
+      <div class="top">
+        <div>
+          <h1 id="title">Overview</h1>
+          <div class="muted">Owner-controlled local development control plane</div>
+        </div>
+        <span id="status" class="pill">disconnected</span>
+      </div>
+      <form id="auth" class="auth" autocomplete="off">
+        <button id="connect" type="submit">Sign in with owner identity provider</button>
+        <button id="disconnect" type="button" hidden>Disconnect</button>
+      </form>
+      <section id="content" aria-live="polite"></section>
+    </main>
+  </div>
+</body>
+</html>

@@ -28,7 +28,7 @@ Implemented:
 - Production PostgreSQL runtime-role validation; RLS policies use database role membership and do not trust a user-settable session variable.
 - Redis-backed `agent-worker` process with consumer acknowledgement/recovery and an execution-gateway boundary.
 - Global kill-switch and agent-revocation values now commit in PostgreSQL in the same transaction as their audit events. Redis restart/failover cannot clear those controls; missing policy rows deny execution. Redis remains the shared queue and quota service.
-- PostgreSQL transactional task outbox with a retrying Redis Streams publisher, Redis task recovery, and a Docker argv-based sandbox runner that requires rootless Docker with cgroup v2/systemd, digest-pinned allowlisted images and workspaces confined below a configured root. It requests no-network, read-only-root, built-in seccomp and finite resource controls; actual controller delegation and enforcement still require staging proof, and the worker is not yet wired to execute tasks in it.
+- PostgreSQL transactional task outbox with a retrying Redis Streams publisher, Redis task recovery, and an optional worker-integrated `sandbox_exec` ADK tool. It uses a dedicated rootless Docker daemon, digest-pinned allowlisted images, per-run bounded tmpfs workspaces, streaming input/output archives and immutable SHA-256 artifact objects. Containers have no network, a read-only root, built-in seccomp, no-new-privileges, zero capabilities, non-root execution and enforced cgroup limits. The tool is disabled by default and requires an explicit owner permission for the exact task resource. Local rootless-Docker integration and race tests pass; staging proof remains outstanding.
 - PostgreSQL-backed shared kill/revocation state, Redis-backed quota counters, and bounded worker retries with a dead-letter stream.
 - OIDC/JWKS verification and encrypted local credential-vault primitive.
 - Dashboard login uses OIDC authorization code with PKCE, state/nonce checks, and Redis-backed opaque sessions. Browser mutations require a CSRF header; cookies are HttpOnly/SameSite Strict and Secure in production. Legacy localStorage bearer values are removed, and static CSS/JavaScript are served under a CSP that disallows inline code.
@@ -42,8 +42,8 @@ Production validation still remaining:
 - Real identity-provider configuration and MFA claim verification in staging; managed KMS/Secret Manager integration.
 - The production OIDC flow is locally implemented but still needs staging validation of the chosen provider, MFA claim, TLS proxy, session expiry/revocation and Redis failover.
 - Evidence claim checks are exact case-insensitive substring checks, not semantic entailment verification; bulk project/agent deletion and a representative search-quality/citation benchmark remain open. Retention is disabled unless an explicit maximum age is configured; bounded deletion and audit-failure rollback passed against disposable PostgreSQL 16. Evidence-list requests are limited to 100 rows per page.
-- Rootless container worker execution and real browser worker isolation.
-- Autonomous file or terminal tools remain disabled until their gateway-backed handlers and verification paths are implemented.
+- Designated staging validation of rootless worker execution, delegated cgroup controllers, cleanup under daemon restart, artifact storage durability and network isolation. Interactive browser isolation remains disabled.
+- Host file editing and host-terminal tools remain disabled. `sandbox_exec` is a separate network-disabled disposable-container command tool; its output is returned as immutable artifact references. Owner-facing artifact download/presentation and project-repository/worktree integration are still pending.
 - The worker runs bounded ADK tasks with durable sessions, gateway-bound search and known-URL extraction; task results remain `awaiting_verification` until an independent verifier confirms them. The worker process exits if its database, Gemini credentials or shared control state are unavailable.
 - Gemini requests are checked against a shared Redis project ledger before dispatch. This is a local estimate/reservation, not Google's authoritative remaining-quota meter; configure limits from AI Studio and expect provider 429s to remain possible.
 - Emergency policy state is read and changed through the shared PostgreSQL repository by both API and worker processes. Database errors deny execution; Redis is not authoritative for kill/revocation state.
@@ -68,6 +68,25 @@ tasks if its required database or model credentials are missing. Compose credent
 are development-only. Do not expose this stack as a production deployment.
 
 The service defaults to the anonymous Exa hosted MCP endpoint and Jina Reader. External calls occur only when a corresponding API endpoint is used. Provider health is exposed through `/api/capabilities`. In development, direct API calls use `Authorization: Bearer dev-owner-token`; the dashboard creates a local-only cookie session. In production, the dashboard uses OIDC authorization code with PKCE and a Redis-backed session, while non-browser API clients use OIDC bearer-token validation. Production requires HTTPS and a configured identity provider.
+
+
+## Optional isolated command execution
+
+The `sandbox_exec` tool is **disabled by default**. It is registered by `agent-worker` only when all required settings are present and startup successfully verifies a dedicated rootless Docker daemon. Configure it with:
+
+- `KAVACHFLOW_SANDBOX_IMAGE`: an already-pulled OCI image pinned by `@sha256:<64-hex-digest>`. The image must include `/bin/sh`, `tar` and `sleep`; the default integration image was Alpine. The runner uses `--pull=never` and never downloads images at execution time.
+- `KAVACHFLOW_SANDBOX_DOCKER_HOST`: a `unix:///absolute/path` socket for a **dedicated rootless** Docker daemon using cgroup v2 with the systemd driver and Docker's built-in seccomp profile. The socket must be mounted and accessible to the worker when the worker runs in a container. Do not point this at a rootful Docker socket or expose a TCP daemon.
+- `KAVACHFLOW_SANDBOX_ARTIFACT_ROOT`: an owner-managed persistent directory for immutable content-addressed artifact objects. Keep this storage separate from the workspace root and back it up according to the required retention policy.
+- `KAVACHFLOW_SANDBOX_WORKSPACE_ROOT`: optional host-side workspace staging directory; default `/tmp/kavachflow/workspaces`.
+- `KAVACHFLOW_SANDBOX_WORKSPACE_BYTES`: optional tmpfs/workspace cap; default `67108864` (64 MiB), maximum `536870912` (512 MiB). It cannot exceed the container memory limit.
+- `KAVACHFLOW_SANDBOX_ARTIFACT_BYTES`: optional aggregate exported-artifact cap; default `33554432` (32 MiB), maximum `1073741824` (1 GiB).
+- `KAVACHFLOW_SANDBOX_ARTIFACT_FILES`: optional maximum exported files; default `50`, maximum `1000`.
+- `KAVACHFLOW_SANDBOX_TIMEOUT`: optional command timeout; default `5m`, maximum `30m`.
+- `KAVACHFLOW_SANDBOX_DOCKER_BINARY`: optional Docker CLI path; default `docker`.
+
+The runner creates a unique workspace for each invocation, streams files into a size-limited container tmpfs (no host workspace bind mount), streams the result archive back through path/type/size checks, stores immutable SHA-256 objects, and removes the container even after cancellation. Stdout and stderr are each capped at 1 MiB. Container network access is disabled. The tool remains default-deny: an owner must explicitly grant `sandbox_exec` / `execute` for the exact `task:<task-id>` resource. An approval-required permission is not silently approved.
+
+The returned artifact references identify the stored objects by hash, name and size. A user-facing artifact download endpoint/dashboard workflow is not implemented yet. This facility is not a host shell and does not mount or modify the VPS project directory.
 
 ## API examples
 
@@ -116,6 +135,8 @@ curl -X POST http://127.0.0.1:8080/api/tasks \
 - `KAVACHFLOW_AGENT_BROWSER_BINARY`: Agent Browser executable, default `agent-browser`.
 - `KAVACHFLOW_AGENT_MODEL`: ADK worker model, default `gemini-3.5-flash-lite`.
 - `KAVACHFLOW_MAX_LLM_CALLS`: bounded ADK model calls per task, default `8`.
+- `KAVACHFLOW_SANDBOX_IMAGE`, `KAVACHFLOW_SANDBOX_DOCKER_HOST` and `KAVACHFLOW_SANDBOX_ARTIFACT_ROOT`: all three are required to opt the worker into sandbox execution; see [Optional isolated command execution](#optional-isolated-command-execution).
+- `KAVACHFLOW_SANDBOX_DOCKER_BINARY`, `KAVACHFLOW_SANDBOX_WORKSPACE_ROOT`, `KAVACHFLOW_SANDBOX_WORKSPACE_BYTES`, `KAVACHFLOW_SANDBOX_ARTIFACT_BYTES`, `KAVACHFLOW_SANDBOX_ARTIFACT_FILES` and `KAVACHFLOW_SANDBOX_TIMEOUT`: optional sandbox configuration and bounded resource limits.
 - `KAVACHFLOW_ADK_APP_NAME`: durable ADK session application name, default `kavachflow`.
 - `GEMINI_API_KEY` or `GOOGLE_API_KEY`: required for a production ADK worker.
 - `KAVACHFLOW_WORKER_MAX_ATTEMPTS`: Redis delivery attempts before dead-lettering, default `5`.

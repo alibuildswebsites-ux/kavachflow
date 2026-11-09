@@ -1,0 +1,49 @@
+# KavachFlow security boundary
+
+The local MVP is safe for development demonstrations, not production deployment.
+
+Implemented in the binary:
+
+- server-side default-deny tool policy;
+- owner token protection for mutations;
+- fail-closed authentication on all API routes outside development;
+- unauthenticated health probes expose only liveness/readiness state, not dependency error details;
+- OIDC/JWKS RS256 bearer-token verification when configured;
+- explicit OIDC owner-subject allowlisting in production;
+- localhost binding and production TLS/OIDC startup gates;
+- exact, expiring, one-time approval records;
+- secret-pattern rejection before memory persistence;
+- public URL SSRF checks for loopback, private, link-local, reserved, mapped and metadata addresses, plus no-follow provider HTTP clients;
+- provider health visibility and no paid fallback;
+- append-only in-process audit events;
+- browser provider disabled until isolated browser policy is configured.
+- agent sandbox policy validation requiring rootless Docker, an allowlisted digest-pinned image,
+  a workspace confined beneath an explicit root, no network, read-only root, built-in seccomp,
+  no-new-privileges, dropped capabilities, non-root execution and finite resource/runtime limits;
+  runner startup also rejects Docker without cgroup v2 and the systemd cgroup driver. Staging must
+  verify that CPU, memory and PID controllers are delegated and effective for actual containers;
+- the bounded ADK worker requires PostgreSQL, Redis and a Gemini credential in production;
+  task events are acknowledged only after durable output/status writes.
+- PostgreSQL transactionally stores global kill and agent revocation state with audit events;
+  missing state and database errors deny protected execution. Redis is used for queues and quota
+  counters, not as the authority for emergency execution controls.
+- task claims prevent concurrent duplicate model runs, with bounded recovery for stale claims.
+- active and dead-letter streams are never approximate-trimmed during task publication.
+
+Production requirements before external exposure:
+
+- run the PostgreSQL adapter against staging with migrations, transactions and row-level security;
+- use an API/worker login without superuser, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, replication, schema creation, application-table ownership, or migrator-role membership; grant `kavachflow_runtime` and validate it at startup; do not treat a custom session setting as database identity;
+- run Redis Streams workers with consumer recovery and durable leases;
+- configure and verify the production identity provider's MFA claim, key rotation, callback,
+  TLS proxy and session expiry/revocation against staging;
+- run workers in rootless containers with seccomp, read-only mounts and explicit egress;
+- add independent security testing for SSRF redirects, prompt injection, memory poisoning,
+  approval replay, cross-agent leakage and sandbox escape;
+- configure TLS, backups, key references and an OpenTelemetry collector.
+- verify migration `007-canonical-policy-state` and PostgreSQL recovery; emergency state must
+  remain denied when the row is absent or PostgreSQL is unavailable.
+- bind approval use to the exact agent/task lease and verify one-time consumption in staging;
+- independently test the ADK worker handler and require acknowledgement only after durable, gateway-authorized success;
+- test quota retry timing against provider 429 `Retry-After` details and verify model/project limits in staging;
+- replace the development bearer-token path with the selected OIDC login/session UX, MFA and token rotation.

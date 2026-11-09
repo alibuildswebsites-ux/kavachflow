@@ -50,7 +50,7 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 | Order | Priority | Status | Existing foundation / exit condition |
 |---:|---|---|---|
 | 0 | Evidence retention | **Tested locally** | Completed against disposable PostgreSQL 16 and Redis 7: migrations, RLS, bounded deletion, per-record audits, audit-failure rollback, Redis sessions/queue/policy relay. No staging validation claimed. |
-| 1 | Execution isolation | Not started | Runner and policy exist. Exit: bounded workspace storage, validated artifact export, worker integration, cancellation/cleanup and staging proof of cgroups/seccomp/network isolation. |
+| 1 | Execution isolation | **Tested locally** | Bounded task workspaces, immutable artifact export, optional default-deny `sandbox_exec` worker integration and live rootless-Docker isolation tests pass. Staging validation and user-facing artifact retrieval remain outstanding. |
 | 2 | Parent orchestrator and subagents | Not started | Deterministic graph and worker foundation exist. Exit: delegated workers, parallel scheduling, controlled communication, signed manifests, conflict controls and independent verification. |
 | 3 | Owner dashboard | Not started | Embedded owner view and some approval/control improvements exist. Exit: complete owner management workflows and real-time task/approval/system updates. |
 | 4 | Web intelligence | Not started | Exa/Jina/Gemini adapters and health integrations exist. Exit: real Agent Reach adapter, isolated browser, 50-query benchmark, quality-aware fallback and network-boundary SSRF/DNS-rebinding validation. |
@@ -105,6 +105,37 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 - No Git remote is configured. Local commits are possible; remote CI/release verification cannot be triggered until a remote is configured by the owner.
 - No real OIDC tenant/MFA policy or cloud KMS/Secret Manager access is configured in this environment.
 
+## Priority 1 — Execution isolation
+
+**Status:** Tested locally against a real dedicated rootless Docker daemon. No staging/production validation is claimed.
+
+### Design decisions and implementation
+
+1. `WorkspaceManager` creates a fresh, random per-run directory below the configured workspace root with private permissions. Input paths are checked as relative paths and written through Go's rooted filesystem API. The aggregate input workspace byte budget is enforced before writing.
+2. The container never bind-mounts the host workspace. Inputs are streamed as a tar archive over `docker exec` into a bounded tmpfs at `/workspace`; the tmpfs is `noexec`, `nosuid` and `nodev`. The host workspace size limit cannot exceed the container memory limit.
+3. The runner accepts only an allowlisted image pinned by SHA-256 digest, uses `--pull=never`, and requires an explicitly configured Docker Unix socket. It probes that exact daemon and refuses rootful Docker, missing cgroup v2/systemd, or missing built-in seccomp capability.
+4. Container policy is fixed to no network, read-only root, built-in seccomp, `no-new-privileges`, all capabilities dropped, non-root UID/GID 65532, and finite memory/swap, CPU, PID and runtime limits. The integration test inspects the actual root mount (`ro`), network interfaces (only `lo`), `NoNewPrivs`, `CapEff`, `Seccomp`, and live cgroup values.
+5. Output is streamed from `tar` inside the container through the host parser. The parser rejects absolute/traversal paths, duplicate names, symlinks, hardlinks and special files; it enforces aggregate byte/file counts before publication. Artifacts are stored as read-only content-addressed SHA-256 objects and returned as references. Stdout/stderr are capped at 1 MiB each.
+6. Containers are removed even on context cancellation. The former `Runner.Run` bind-mount code path is disabled; callers must use `RunIsolated` with `WorkspaceManager`, so the legacy unbounded host mount cannot bypass the storage boundary.
+7. `sandbox_exec` is a distinct ADK tool. The worker binds both an execution lease and task ID to each invocation. The tool verifies the task matches the active lease, then passes through `ExecutionGateway` for kill-switch, revocation, default-deny permission and audit checks. An owner must explicitly allow `sandbox_exec` / `execute` on the exact `task:<task-id>` resource. Missing/mismatched leases and missing permission do not reach Docker.
+8. Worker registration is opt-in. `KAVACHFLOW_SANDBOX_IMAGE`, `KAVACHFLOW_SANDBOX_DOCKER_HOST` (Unix socket), and `KAVACHFLOW_SANDBOX_ARTIFACT_ROOT` are mandatory; invalid or incomplete settings fail closed. With no sandbox settings, the tool is not registered. The configured rootless daemon is preflighted before registration.
+9. Artifact storage and hashes are implemented, but an owner-facing artifact download endpoint/dashboard workflow and project repository/worktree integration are not part of this priority slice. The tool returns immutable references only. Host filesystem and host terminal tools remain disabled.
+
+### Current test status (2026-11-09)
+
+- TDD red phases were observed for workspace manager, runner integration, task-bound tool authorization and worker sandbox configuration before their implementations were added.
+- `go build -p 1 -buildvcs=false ./...`: **PASS**.
+- `go vet -p 1 ./...`: **PASS**.
+- `go test -count=1 -p 1 ./...`: **PASS**.
+- `go test -race -count=1 -p 1 ./...`: **PASS**.
+- `go test -count=1 -p 1 -tags=integration ./...`: **PASS** against fresh disposable PostgreSQL 16 and Redis 7 services plus the dedicated rootless Docker daemon; no integration cases skipped.
+- `go test -race -count=1 -p 1 -tags=integration ./...`: **PASS** against a separate fresh PostgreSQL 16 database, Redis 7 and the same rootless Docker daemon; no races or integration skips.
+- Real container tests verify task input import, read-only root mount, `network=none` (only loopback interface), built-in seccomp active, no-new-privileges, zero effective capabilities, memory/CPU/PID cgroups, bounded tmpfs, artifact export and cancellation cleanup. A second end-to-end test invokes the ADK tool through the execution gateway after an explicit owner grant and verifies the same isolation and artifact lifecycle.
+- `go mod tidy -diff`, `node --check internal/dashboard/app.js`, `gofmt -l` across Go files, and `git diff --check`: **PASS**.
+- A live integration attempt exposed that `docker cp` omitted files created on the tmpfs in this rootless configuration. The final implementation streams tar directly through `docker exec`, and the integration tests now verify the exported file content and hashes.
+- A previous integration attempt reused a PostgreSQL database with tables owned by a prior disposable migration role. The final full suites each used a fresh test database; no application database was changed.
+- **Not validated:** designated staging topology, external egress controls outside the container network namespace, daemon restart during active execution, artifact retention/retrieval UX, or production durability/backup policy.
+
 ## Change log
 
 | Date | Priority | Change | Files touched | Verification |
@@ -112,3 +143,4 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 | 2026-11-09 | Step 0 | Created takeover tracker after reading the Codex session and capturing the current repository baseline. | `TAKEOVER.md` | Baseline build, vet and default test suite passed before this file was created. |
 | 2026-11-09 | Priority 0 implementation | Implemented bounded owner-configured retention and test-first unit/integration coverage; initial code commit `66e68a1`. | `cmd/kavachflow/main.go`, `cmd/kavachflow/retention_config.go`, `cmd/kavachflow/retention_config_test.go`, `internal/evidence/registry.go`, `internal/evidence/retention.go`, `internal/evidence/retention_test.go`, `internal/platform/evidence_retention.go`, `internal/platform/retention_test.go`, `internal/platform/postgres_integration_test.go`, `internal/platform/postgres_retention_integration_test.go`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | Local unit/build/vet/race checks passed. PostgreSQL integration initially unavailable; later provisioned disposable services. |
 | 2026-11-09 | Priority 0 live integration fixes | Fixed invalid table-wise RLS DDL in `schema.sql` and `002-hardening.sql`; added narrow row-lock privilege migration `008-evidence-retention.sql`; validated all PostgreSQL and Redis integration cases on real local services. | `infrastructure/database/schema.sql`, `infrastructure/database/migrations/002-hardening.sql`, `infrastructure/database/migrations/008-evidence-retention.sql`, `TAKEOVER.md`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md` | `go test -count=1 -p 1 -tags=integration -v ./...` **PASS** against fresh PostgreSQL 16 database and Redis 7; no integration skips. Full build, vet, default tests, race tests, and tagged integration race suite passed before commit. |
+| 2026-11-09 | Priority 1 execution isolation | Added bounded per-run workspaces, validated tar artifact export, content-addressed immutable objects, a no-network rootless Docker runner, owner-authorized `sandbox_exec`, opt-in worker wiring and live integration coverage. Disabled the legacy unbounded bind-mount runner. | `internal/sandbox/workspace.go`, `internal/sandbox/workspace_test.go`, `internal/sandbox/runner.go`, `internal/sandbox/runner_test.go`, `internal/sandbox/runner_integration_test.go`, `internal/agenttools/sandbox_exec.go`, `internal/agenttools/sandbox_exec_test.go`, `internal/agenttools/sandbox_exec_integration_test.go`, `internal/agenttools/lease_context.go`, `internal/agenttools/lease_context_test.go`, `internal/worker/handler.go`, `cmd/agent-worker/main.go`, `cmd/agent-worker/sandbox_config.go`, `cmd/agent-worker/sandbox_config_test.go`, `cmd/agent-worker/sandbox_config_integration_test.go`, `README.md`, `TAKEOVER.md` | Full build, vet, unit, unit-race, tagged integration and tagged integration-race suites **PASS** on fresh PostgreSQL 16 databases, Redis 7 and a dedicated rootless Docker daemon. `go mod tidy -diff`, JS syntax, gofmt and `git diff --check` **PASS**. No staging validation claimed. |
