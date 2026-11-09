@@ -49,7 +49,7 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 
 | Order | Priority | Status | Existing foundation / exit condition |
 |---:|---|---|---|
-| 0 | Evidence retention | **In progress** | Skeleton exists. Exit: bounded, deterministic PostgreSQL pruning; per-source audit event in the same transaction; rollback and boundary tests; local-store behavior; explicit owner-configured policy; runtime wiring; local tests/build/vet. |
+| 0 | Evidence retention | **In progress** | Implementation and local unit/config/runtime smoke tests pass. The tagged PostgreSQL bounded-prune/audit-rollback test is written and compiles but is skipped because no disposable PostgreSQL URL/service is available. Do not advance until that test runs successfully. |
 | 1 | Execution isolation | Not started | Runner and policy exist. Exit: bounded workspace storage, validated artifact export, worker integration, cancellation/cleanup and staging proof of cgroups/seccomp/network isolation. |
 | 2 | Parent orchestrator and subagents | Not started | Deterministic graph and worker foundation exist. Exit: delegated workers, parallel scheduling, controlled communication, signed manifests, conflict controls and independent verification. |
 | 3 | Owner dashboard | Not started | Embedded owner view and some approval/control improvements exist. Exit: complete owner management workflows and real-time task/approval/system updates. |
@@ -61,17 +61,17 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 ## Priority 0 — Evidence retention
 
 **Status:** In progress.  
-**Current task:** Complete the existing retention skeleton without changing evidence-retention policy on the owner's behalf.
+**Current task:** Complete the existing retention skeleton without changing evidence-retention policy on the owner's behalf. The implementation is present and its local behavior is tested; Priority 0 remains open solely for live PostgreSQL transaction/rollback execution.
 
-### Design before implementation
+### Design decisions and implementation
 
-1. Keep retention disabled unless the owner explicitly configures a maximum evidence age. Do not invent a default age.
+1. Keep retention disabled in development unless the owner explicitly configures a maximum evidence age. Production requires an explicit policy. No default deletion age is invented.
 2. Prune in deterministic, bounded batches ordered by `retrieved_at` and `id`; do not use an unbounded delete.
-3. Use PostgreSQL row locking (`FOR UPDATE SKIP LOCKED`) so multiple instances do not contend on the same batch.
-4. Delete each selected source and insert its audit record(s) in the same PostgreSQL transaction. If an audit insert or commit fails, the evidence deletion must roll back.
-5. Implement equivalent local in-memory repository behavior for development tests.
-6. Wire the background retention loop into API lifecycle with context cancellation, explicit validated configuration, structured error reporting, and no sensitive passage/credential logging.
-7. Test the cutoff boundary, batch limit, repeated pruning, cancellation, audit rollback, and concurrent/retry-safe operation. Add a tagged PostgreSQL test for real transaction rollback; do not claim it passed without a database.
+3. Use PostgreSQL row locking (`FOR UPDATE SKIP LOCKED`) so multiple instances can run the cleanup without selecting already-locked rows.
+4. Delete each selected source and insert its audit record in the same PostgreSQL transaction. If an audit insert or commit fails, the evidence deletion rolls back.
+5. Provide equivalent local in-memory repository behavior for development tests.
+6. Wire the background retention loop into API lifecycle with context cancellation, explicit validated configuration and structured error reporting. Persistent registries do not retain duplicate in-memory evidence copies.
+7. Bound cleanup age (1ns–10y), interval (1ns–30d) and batch (1–5000); after opt-in, defaults are 1h and 250 records per batch. A failing batch is logged and retried on the next interval.
 
 ### Research sources
 
@@ -81,19 +81,28 @@ Status meanings are intentionally distinct: **Implemented** means code exists; *
 - Go `context` cancellation: https://pkg.go.dev/context
 - Go `time.Ticker`: https://pkg.go.dev/time#Ticker
 
-### Current test status
+### Current test status (2026-11-09)
 
-- Baseline `go build`, `go vet`, and default `go test ./...`: passed before takeover changes.
-- Priority 0 implementation tests: not yet written/run.
-- Live PostgreSQL rollback: blocked until a test database is available.
+- TDD red phase observed: the initial local-store and registry tests failed because the repository methods were absent; the nil-error-reporter case also failed before validation was added.
+- Targeted tests `go test -count=1 -p 1 ./internal/platform ./internal/evidence ./cmd/kavachflow`: **PASS**.
+- Full `go build -p 1 -buildvcs=false ./...`: **PASS**.
+- Full `go vet -p 1 ./...`: **PASS**.
+- Full `go test -count=1 -p 1 ./...`: **PASS**.
+- Full `go test -race -count=1 -p 1 ./...`: **PASS**.
+- `go test -count=1 -p 1 -tags=integration -v ./...`: **PASS as a command**, but 4 service-backed cases were skipped: Redis session, Redis policy relay, Redis queue, and PostgreSQL migrations/transactions. The new PostgreSQL retention rollback helper compiled as part of the tagged package but did not execute because the parent PostgreSQL test skipped.
+- `go mod tidy -diff`, `node --check internal/dashboard/app.js`, `gofmt -l` across Go files, and `git diff --check`: **PASS**.
+- Runtime smoke test against a `/tmp` binary: no retention env keeps it disabled; explicit `720h` / `15m` / batch `50` logs it enabled; interval without max age exits non-zero. **PASS**.
+- Live PostgreSQL delete+audit rollback: **NOT VERIFIED**. No service-backed result is claimed.
 
 ### Open blockers
 
+- **Priority 0 gate:** provide a disposable PostgreSQL database URL (`KAVACHFLOW_TEST_DATABASE_URL`, with a database name containing `test` or `ci`) or a designated test host so the migration/RLS/retention rollback suite can actually run. `psql`, `postgres`, `initdb`, Docker, Podman are unavailable, no listener exists on 5432/6379, and no test DB URL is configured. I did not install a database on the connected host.
 - No PostgreSQL/Redis staging services or designated staging host have been provided in the current environment.
-- No Git remote is configured. Local commits are still possible; remote CI cannot be triggered until a remote is configured by the owner.
+- No Git remote is configured. Local commits are possible; remote CI cannot be triggered until a remote is configured by the owner.
 
 ## Change log
 
 | Date | Priority | Change | Files touched | Verification |
 |---|---|---|---|---|
-| 2026-11-09 | Step 0 | Created takeover tracker after reading the Codex session and capturing the current repository baseline. No application code changed. | `TAKEOVER.md` | Baseline build, vet and default test suite passed before this file was created. |
+| 2026-11-09 | Step 0 | Created takeover tracker after reading the Codex session and capturing the current repository baseline. | `TAKEOVER.md` | Baseline build, vet and default test suite passed before this file was created. |
+| 2026-11-09 | Priority 0 | Implemented bounded owner-configured retention, PostgreSQL delete+per-source-audit transaction, local-store equivalent, scheduler runtime wiring, config validation, unit and tagged PostgreSQL rollback tests; updated project docs. | `cmd/kavachflow/main.go`, `cmd/kavachflow/retention_config.go`, `cmd/kavachflow/retention_config_test.go`, `internal/evidence/registry.go`, `internal/evidence/retention.go`, `internal/evidence/retention_test.go`, `internal/platform/evidence_retention.go`, `internal/platform/retention_test.go`, `internal/platform/postgres_integration_test.go`, `internal/platform/postgres_retention_integration_test.go`, `README.md`, `plan.md`, `RESEARCH_REVIEW.md`, `TAKEOVER.md` | Build, vet, all default tests, race tests, module consistency, JS syntax, Go formatting, whitespace, config tests and runtime smoke tests passed. PostgreSQL integration/rollback case compiled but was skipped for lack of a test DB; Priority 0 remains in progress. |
