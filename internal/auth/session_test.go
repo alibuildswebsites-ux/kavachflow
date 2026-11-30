@@ -11,7 +11,7 @@ func TestSessionManagerIssuesCSRFBoundRevocableSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, issued, err := manager.IssueWithAssurance(context.Background(), "owner-subject", time.Now().Add(2*time.Hour), "amr", "otp")
+	raw, issued, err := manager.Issue(context.Background(), "owner-subject", time.Now().Add(2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func TestSessionManagerIssuesCSRFBoundRevocableSession(t *testing.T) {
 		t.Fatalf("unexpected issued session: %+v", issued)
 	}
 	loaded, found, err := manager.Lookup(context.Background(), raw)
-	if err != nil || !found || loaded.Subject != issued.Subject || loaded.CSRFToken != issued.CSRFToken || loaded.MFAClaim != "amr" || loaded.MFAValue != "otp" {
+	if err != nil || !found || loaded.Subject != issued.Subject || loaded.CSRFToken != issued.CSRFToken {
 		t.Fatalf("session lookup = %+v, found=%v, err=%v", loaded, found, err)
 	}
 	if !loaded.VerifyCSRF(issued.CSRFToken) || loaded.VerifyCSRF("wrong-token") {

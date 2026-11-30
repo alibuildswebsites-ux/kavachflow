@@ -26,7 +26,7 @@ outside the model.
 
 | Feature | Local implementation | Review result |
 |---|---|---|
-| Owner/API access | OIDC/JWKS verifier, authorization-code flow with PKCE/state/nonce, allowlisted subjects, Redis-backed opaque sessions, HttpOnly/SameSite cookies, session-bound CSRF checks and configurable MFA claim enforcement; localhost/TLS gates and strict external-asset CSP | Local mock-provider and CSRF tests pass. Sessions are rejected after owner allowlist or MFA-claim policy changes. Successful session creation is not exposed until its audit write succeeds; logout revokes the session and records the result. Configure the actual IdP's callback and MFA claim; validate key rotation, TLS termination, Redis outage/failover and logout against staging. API bearer-token access remains available for non-browser clients and receives the same subject/MFA checks. |
+| Owner/API access | single-owner password authentication with scrypt hash verification, Redis-backed opaque sessions, HttpOnly/SameSite/Secure cookies, session-bound CSRF checks, per-client login throttling and same-origin login validation; loopback/TLS gates and strict external-asset CSP | API tests cover accepted/rejected credentials, secure cookies, CSRF enforcement, audit-before-session issuance, logout revocation and rate-limit boundaries. Validate password rotation, rate limits, TLS termination, Redis outage/failover and logout against staging. The live dashboard uses owner sessions; explicit bearer-token fallback is development-only. |
 | Default-deny permissions | Policy engine plus central execution gateway | Permission mutation and its audit event now commit atomically in PostgreSQL and the local store. Lease creation and allowed tool authorization fail closed when audit persistence is unavailable; the runtime integration suite includes rollback when audit insertion is denied. All production tools must still use the gateway. |
 | Approvals | Exact fingerprint, policy version, expiry; create, decision, expiry and one-time consumption pair with audit records in repository transactions | Local policy tests pass; PostgreSQL concurrent-consumption and audit-failure rollback cases are included but live database execution remains |
 | Memory | Validated scopes, provenance fields, secret-pattern rejection, deletion | API scope boundary implemented; worker actor-context and derived-index deletion remain |
@@ -34,10 +34,10 @@ outside the model.
 | Worker graph | Dependencies, ready queue, conflict detection, manifests | Pass for deterministic local coordination |
 | Web search | Exa/Jina adapters plus gateway-bound ADK `search_web` and `open_url` tools; reserved IP/DNS filtering and no-follow provider HTTP clients | Local URL boundary tested; external-provider DNS rebinding/egress controls, live availability and quality benchmark remain staging work |
 | Audit | Append-only PostgreSQL records; emergency policy state and audit changes share one PostgreSQL transaction | Task creation, worker result memory/status, evidence mutations (including retention), permissions, approvals, owner agent/memory/skill writes, global kill-switch changes and agent revocations pair state with audit transactionally. Missing policy rows or repository errors deny execution. Remaining worker/gateway activity events need durable treatment; verify policy rollback and database recovery in staging. |
-| Dashboard | Embedded owner view with OIDC authorization-code login, PKCE, Redis-backed opaque sessions, `HttpOnly` cookies and session-bound CSRF checks; no browser bearer-token field | Local mock-provider/session coverage passes. Full authenticated CRUD, routing and SSE remain |
+| Dashboard | Embedded owner view with scrypt-backed username/password login, Redis-backed opaque sessions, `HttpOnly`/`Secure` cookies and session-bound CSRF checks; no browser bearer-token field | Local mock-provider/session coverage passes. Full authenticated CRUD, routing and SSE remain |
 | Persistence | pgx PostgreSQL repository selected by `DATABASE_URL`; separate migration credential supported; task result/state and task creation/outbox/audit commit atomically; production startup rejects superuser/BYPASSRLS runtime logins | Local outbox rollback/pending/published coverage added; CI and staging must exercise role bootstrap, migration ownership, RLS and restore drills |
 | Worker queue | ADK Go v2 durable-session handler, PostgreSQL transactional outbox, outbox-ID Redis publication deduplication, Streams consume/ack/recovery, atomic task claims, exponential idle backoff, Gemini `RetryInfo` and HTTP `Retry-After` delays, bounded dead-letter handoff | Redis integration/failover tests, signed manifests and independent verification remain |
-| Authentication | OIDC issuer/audience, HTTPS JWKS with bounded responses, RS256 ID-token validation, authorization-code PKCE, one-time state and nonce, owner-subject allowlist, Redis sessions and CSRF-protected cookies | Mock-provider coverage passes; production still requires provider-specific MFA claim, callback, key rotation, HTTPS proxy and Redis failover validation |
+| Authentication | scrypt password hash verification, constant-time username comparison, per-client login throttling, same-origin checks, Redis sessions and CSRF-protected secure cookies | Mock-provider coverage passes; production still requires password rotation and external tests of rate limiting, HTTPS proxy and Redis failover |
 | Evidence | Search snippets and fetched passages persist to PostgreSQL with query/provider/retrieval provenance and a locally computed passage SHA-256; API reads query the shared repository so worker writes are visible cross-process; list API is bounded to 100 records per page; owner create/delete and opt-in bounded retention pair mutations with audit events transactionally | Local repository/scheduler tests pass; a tagged PostgreSQL test covers bounded retention and rollback on audit failure and passed against disposable PostgreSQL 16; claim check is substring matching only; bulk deletion and benchmark-based citation evaluation remain |
 | Skills | Content hashing and dangerous-script pattern scan | Dependency/SAST scanning and isolated execution remain |
 | Sandbox | Validated no-network/read-only/no-new-privileges/drop-capabilities/non-root policy and argv-based Docker runner | Production worker execution is not yet wired to the runner; rootless Docker, seccomp profile, egress proxy and live escape tests remain |
@@ -47,7 +47,7 @@ outside the model.
 The code is locally testable and the control-plane boundaries are substantially stronger,
 but the repository is **not yet production-ready**. Production deployment must remain blocked
 until the following are exercised in a real staging environment: PostgreSQL migrations and
-restore/PITR, Redis failover and retry/dead-letter behavior, an OIDC provider with MFA and
+restore/PITR, Redis failover and retry/dead-letter behavior, owner password rotation and
 subject allowlisting, rootless Docker plus seccomp and egress controls, the bounded ADK worker
 and its gateway tools, and independent SSRF/sandbox/approval/memory security tests. The current
 worker only performs bounded model-assisted research and stores output for independent
@@ -129,22 +129,7 @@ penetration testing. Sources: [GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-686
 [Go vulnerability management](https://go.dev/doc/security/vuln/), and
 [govulncheck releases](https://github.com/golang/vuln/releases).
 
-The dashboard now uses a BFF-style authorization-code flow and does not receive or persist OIDC
-tokens. It gets a short-lived opaque HttpOnly cookie session, backed by Redis, and uses a
-session-bound CSRF header for mutations. This local implementation does not establish that a
-specific identity provider actually enforces MFA; production startup requires an explicit MFA
-claim/value and the claim must be configured and tested against the real IdP. The IETF
-browser-applications guidance describes the BFF pattern and advises against persistent browser
-token storage ([OAuth for Browser-Based Applications](https://www.rfc-editor.org/rfc/rfc10017.html));
-the authorization-code exchange follows OAuth security guidance for PKCE and exact redirect URI
-matching ([RFC 9700](https://www.rfc-editor.org/rfc/rfc9700.html)). OWASP recommends server-side
-session state, `HttpOnly; Secure; SameSite` cookies, and a CSRF token in addition to SameSite
-protection ([Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html),
-[CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)).
-External CSS/JavaScript allows the response CSP to remove `unsafe-inline`. The dashboard now
-starts login by redirecting to the configured identity provider; the real provider and its MFA
-claim still need staging validation.
-
+The dashboard uses a BFF-style server-side password-authentication flow and does not receive or persist password hashes. It gets a short-lived opaque HttpOnly cookie session backed by Redis and uses a session-bound CSRF header for mutations. The login endpoint rejects cross-origin requests, accepts JSON only and applies a bounded per-client attempt limit. This local implementation still requires password rotation and staging validation of TLS proxy trust, rate limits, Redis failure/recovery and session revocation. OWASP recommends server-side session state, `HttpOnly; Secure; SameSite` cookies, and a CSRF token in addition to SameSite protection ([Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)). External CSS/JavaScript allows the response CSP to remove `unsafe-inline`.
 Task creation now persists the task, its `task.created` outbox event and its audit event in
 one PostgreSQL transaction. A retrying relay publishes the outbox ID through Redis Streams
 and records the stream ID; repeating a publish returns the original stream ID. This follows
@@ -312,6 +297,5 @@ Sources:
 - https://opentelemetry.io/docs/languages/go/instrumentation/
 - https://cheatsheetseries.owasp.org/cheatsheets/AI_Agent_Security_Cheat_Sheet.html
 - https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html
-- https://openid.net/specs/openid-connect-core-1_0.html
 - https://asvs.owasp.org/
 - https://www.postgresql.org/docs/current/backup.html

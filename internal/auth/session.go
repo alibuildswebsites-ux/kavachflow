@@ -25,8 +25,6 @@ type SessionStore interface {
 type OwnerSession struct {
 	Subject   string
 	CSRFToken string
-	MFAClaim  string
-	MFAValue  string
 	ExpiresAt time.Time
 	csrfHash  []byte
 }
@@ -36,8 +34,6 @@ type SessionManager struct{ store SessionStore }
 type sessionRecord struct {
 	Subject   string    `json:"subject"`
 	CSRFToken string    `json:"csrf_token"`
-	MFAClaim  string    `json:"mfa_claim,omitempty"`
-	MFAValue  string    `json:"mfa_value,omitempty"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -49,15 +45,8 @@ func NewSessionManager(store SessionStore) (*SessionManager, error) {
 }
 
 func (m *SessionManager) Issue(ctx context.Context, subject string, identityExpiry time.Time) (string, OwnerSession, error) {
-	return m.IssueWithAssurance(ctx, subject, identityExpiry, "", "")
-}
-
-func (m *SessionManager) IssueWithAssurance(ctx context.Context, subject string, identityExpiry time.Time, mfaClaim, mfaValue string) (string, OwnerSession, error) {
 	if subject == "" {
 		return "", OwnerSession{}, errors.New("owner subject is required")
-	}
-	if (mfaClaim == "") != (mfaValue == "") {
-		return "", OwnerSession{}, errors.New("MFA claim and value must be provided together")
 	}
 	now := time.Now().UTC()
 	expires := now.Add(maxOwnerSessionTTL)
@@ -75,7 +64,7 @@ func (m *SessionManager) IssueWithAssurance(ctx context.Context, subject string,
 	if err != nil {
 		return "", OwnerSession{}, err
 	}
-	record := sessionRecord{Subject: subject, CSRFToken: csrf, MFAClaim: mfaClaim, MFAValue: mfaValue, ExpiresAt: expires}
+	record := sessionRecord{Subject: subject, CSRFToken: csrf, ExpiresAt: expires}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return "", OwnerSession{}, fmt.Errorf("encode owner session: %w", err)
@@ -83,7 +72,7 @@ func (m *SessionManager) IssueWithAssurance(ctx context.Context, subject string,
 	if err := m.store.Put(ctx, sessionKey(rawSession), data, time.Until(expires)); err != nil {
 		return "", OwnerSession{}, fmt.Errorf("persist owner session: %w", err)
 	}
-	return rawSession, OwnerSession{Subject: subject, CSRFToken: csrf, MFAClaim: mfaClaim, MFAValue: mfaValue, ExpiresAt: expires}, nil
+	return rawSession, OwnerSession{Subject: subject, CSRFToken: csrf, ExpiresAt: expires}, nil
 }
 
 func (m *SessionManager) Lookup(ctx context.Context, rawSession string) (OwnerSession, bool, error) {
@@ -104,7 +93,7 @@ func (m *SessionManager) Lookup(ctx context.Context, rawSession string) (OwnerSe
 		return OwnerSession{}, false, nil
 	}
 	csrfHash := sha256.Sum256([]byte(record.CSRFToken))
-	return OwnerSession{Subject: record.Subject, CSRFToken: record.CSRFToken, MFAClaim: record.MFAClaim, MFAValue: record.MFAValue, csrfHash: csrfHash[:], ExpiresAt: record.ExpiresAt}, true, nil
+	return OwnerSession{Subject: record.Subject, CSRFToken: record.CSRFToken, csrfHash: csrfHash[:], ExpiresAt: record.ExpiresAt}, true, nil
 }
 
 func (s OwnerSession) VerifyCSRF(token string) bool {

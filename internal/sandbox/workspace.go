@@ -107,6 +107,44 @@ func preparePrivateDirectory(name string) (string, error) {
 func (m *WorkspaceManager) Root() string         { return m.root }
 func (m *WorkspaceManager) ArtifactRoot() string { return m.artifactRoot }
 
+func (m *WorkspaceManager) AcquireArtifactStoreLock(ctx context.Context) (func(), error) {
+	return acquireArtifactStoreLock(ctx, m.artifactRoot)
+}
+
+// VerifyArtifact checks the content-addressed object before ownership metadata
+// is committed. The caller must hold AcquireArtifactStoreLock across this
+// check and metadata registration to exclude concurrent deletion.
+func (m *WorkspaceManager) VerifyArtifact(ctx context.Context, artifact ArtifactRef) error {
+	digest, err := parseArtifactID(artifact.ID)
+	if err != nil || digest != artifact.SHA256 || artifact.Size < 0 || artifact.Size > m.maxArtifactBytes {
+		return errors.New("sandbox artifact reference is invalid")
+	}
+	root, err := os.OpenRoot(m.artifactRoot)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	relative := filepath.ToSlash(filepath.Join("objects", digest[:2], digest))
+	file, err := root.Open(relative)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != artifact.Size || info.Mode().Perm()&0o222 != 0 {
+		return errors.New("sandbox artifact object is missing, mutable or has an unexpected size")
+	}
+	hasher := sha256.New()
+	written, err := io.Copy(hasher, io.LimitReader(&contextReader{ctx: ctx, reader: file}, m.maxArtifactBytes+1))
+	if err != nil {
+		return err
+	}
+	if written != artifact.Size || hex.EncodeToString(hasher.Sum(nil)) != digest {
+		return errors.New("sandbox artifact content does not match its SHA-256 reference")
+	}
+	return ctx.Err()
+}
+
 func (m *WorkspaceManager) CreateWorkspace(taskID string) (Workspace, error) {
 	if !taskIDPattern.MatchString(taskID) {
 		return Workspace{}, errors.New("task ID contains unsupported characters")
@@ -435,6 +473,11 @@ func (m *WorkspaceManager) ExportTar(ctx context.Context, taskID string, source 
 	}
 
 	refs := make([]ArtifactRef, 0, len(staged))
+	releaseArtifactLock, err := m.AcquireArtifactStoreLock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseArtifactLock()
 	for _, item := range staged {
 		directory := filepath.Join(m.artifactRoot, "objects", item.hash[:2])
 		if err := os.MkdirAll(directory, 0o700); err != nil {

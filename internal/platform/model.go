@@ -1,30 +1,129 @@
 package platform
 
-import "time"
+import (
+	"slices"
+	"time"
+)
+
+const MaxActiveDelegatedChildren = 5
 
 type Agent struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Role          string    `json:"role"`
-	Status        string    `json:"status"`
-	Model         string    `json:"model"`
-	Tools         []string  `json:"tools"`
-	MemoryScopes  []string  `json:"memory_scopes"`
-	PolicyVersion uint64    `json:"policy_version"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Role            string    `json:"role"`
+	Status          string    `json:"status"`
+	Model           string    `json:"model"`
+	Instructions    string    `json:"instructions,omitempty"`
+	MaxLLMCalls     int       `json:"max_llm_calls"`
+	ProfileVersion  uint64    `json:"profile_version"`
+	Tools           []string  `json:"tools"`
+	MemoryScopes    []string  `json:"memory_scopes"`
+	SkillIDs        []string  `json:"skill_ids,omitempty"`
+	ManagedByParent bool      `json:"managed_by_parent,omitempty"`
+	PolicyVersion   uint64    `json:"policy_version"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+// normalizeAgentProfile copies owner-supplied capabilities and ensures a
+// worker has the private scope required to persist its own task result. This
+// scope does not grant access to another task's memory.
+func normalizeAgentProfile(agent Agent) Agent {
+	agent.Tools = append([]string(nil), agent.Tools...)
+	agent.MemoryScopes = append([]string(nil), agent.MemoryScopes...)
+	agent.SkillIDs = append([]string(nil), agent.SkillIDs...)
+	if agent.MaxLLMCalls == 0 {
+		agent.MaxLLMCalls = 8
+	}
+	if agent.ProfileVersion == 0 {
+		agent.ProfileVersion = 1
+	}
+	if agent.Role == "worker" && !slices.Contains(agent.MemoryScopes, "task-private") {
+		agent.MemoryScopes = append(agent.MemoryScopes, "task-private")
+	}
+	return agent
+}
+
+func cloneAgentProfile(agent Agent) Agent {
+	agent.Tools = append([]string(nil), agent.Tools...)
+	agent.MemoryScopes = append([]string(nil), agent.MemoryScopes...)
+	agent.SkillIDs = append([]string(nil), agent.SkillIDs...)
+	return agent
 }
 
 type Task struct {
-	ID           string    `json:"id"`
-	Objective    string    `json:"objective"`
-	Status       string    `json:"status"`
-	AgentID      string    `json:"agent_id,omitempty"`
-	Workspace    string    `json:"workspace,omitempty"`
-	Acceptance   []string  `json:"acceptance_criteria,omitempty"`
-	Dependencies []string  `json:"dependencies,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID                     string    `json:"id"`
+	Objective              string    `json:"objective"`
+	Status                 string    `json:"status"`
+	AgentID                string    `json:"agent_id,omitempty"`
+	Workspace              string    `json:"workspace,omitempty"`
+	Acceptance             []string  `json:"acceptance_criteria,omitempty"`
+	Dependencies           []string  `json:"dependencies,omitempty"`
+	ParentTaskID           string    `json:"parent_task_id,omitempty"`
+	Depth                  int       `json:"delegation_depth,omitempty"`
+	WaitingMessageID       string    `json:"-"`
+	WaitingForAgentMessage bool      `json:"-"`
+	ResumeMessageID        string    `json:"-"`
+	ClaimGeneration        int64     `json:"-"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
+}
+
+// TaskChildReport is the durable, owner-reviewed output of one child task.
+// Output is nil when a child has not persisted a report; verification notes are
+// present only when the owner rejected that child's result.
+type TaskChildReport struct {
+	Task             Task          `json:"task"`
+	Output           *MemoryRecord `json:"output,omitempty"`
+	VerificationNote string        `json:"verification_note,omitempty"`
+	FailureReason    string        `json:"failure_reason,omitempty"`
+}
+
+// AgentManifest is the signed, per-task capability envelope issued by a
+// parent orchestrator. It is restrictive metadata; repository permissions and
+// execution leases remain authoritative at tool invocation time.
+type AgentManifest struct {
+	Version        int       `json:"version"`
+	TaskID         string    `json:"task_id"`
+	ParentTaskID   string    `json:"parent_task_id"`
+	AgentID        string    `json:"agent_id"`
+	IssuerAgentID  string    `json:"issuer_agent_id"`
+	AllowedTools   []string  `json:"allowed_tools"`
+	MemoryScopes   []string  `json:"memory_scopes"`
+	Model          string    `json:"model"`
+	ProfileVersion uint64    `json:"profile_version"`
+	MaxLLMCalls    int       `json:"max_llm_calls"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Nonce          string    `json:"nonce"`
+}
+
+type SignedAgentManifest struct {
+	KeyID     string        `json:"key_id"`
+	Manifest  AgentManifest `json:"manifest"`
+	Signature []byte        `json:"signature"`
+}
+
+// AgentMessage is an append-only, signed message exchanged between agents
+// within one parent/child task tree. Content is untrusted even after signature
+// verification; the signature proves sender attribution and integrity only.
+type AgentMessage struct {
+	ID               string    `json:"id"`
+	TaskID           string    `json:"task_id"`
+	SenderAgentID    string    `json:"sender_agent_id"`
+	RecipientAgentID string    `json:"recipient_agent_id"`
+	Nonce            string    `json:"nonce"`
+	KeyID            string    `json:"key_id"`
+	Kind             string    `json:"kind"`
+	InReplyTo        string    `json:"in_reply_to,omitempty"`
+	Content          string    `json:"content"`
+	ContentHash      string    `json:"content_sha256"`
+	Signature        []byte    `json:"signature"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+func cloneAgentMessage(message AgentMessage) AgentMessage {
+	message.Signature = append([]byte(nil), message.Signature...)
+	return message
 }
 
 type ApprovalRequest struct {

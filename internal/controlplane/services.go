@@ -147,15 +147,29 @@ func (p *PolicyEngine) Evaluate(agentID, tool, resource, operation string, appro
 	}
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	matchedAllow := false
+	approvalRequired := approvalConfigured
 	for _, permission := range p.store.Permissions() {
-		if permission.AgentID == agentID && permission.Tool == tool && permission.Effect == "allow" && prefixMatch(permission.Resource, resource) && (permission.Operation == operation || permission.Operation == "*") {
-			if permission.Approval || approvalConfigured {
-				return Decision{Effect: "approval_required", Reason: "owner approval is required", PolicyVersion: version}
-			}
-			return Decision{Effect: "allow", Reason: "explicit permission grant", PolicyVersion: version}
+		if permission.AgentID != agentID || permission.Tool != tool || !prefixMatch(permission.Resource, resource) || (permission.Operation != operation && permission.Operation != "*") {
+			continue
+		}
+		// Deny-overrides is intentional: rule insertion order must never let an
+		// earlier allow shadow a later explicit deny for the same resource.
+		if permission.Effect == "deny" {
+			return Decision{Effect: "deny", Reason: "explicit deny rule takes precedence over matching grants", PolicyVersion: version}
+		}
+		if permission.Effect == "allow" {
+			matchedAllow = true
+			approvalRequired = approvalRequired || permission.Approval
 		}
 	}
-	return Decision{Effect: "deny", Reason: "no matching explicit permission", PolicyVersion: version}
+	if !matchedAllow {
+		return Decision{Effect: "deny", Reason: "no matching explicit permission", PolicyVersion: version}
+	}
+	if approvalRequired {
+		return Decision{Effect: "approval_required", Reason: "owner approval is required by the operation or a matching permission", PolicyVersion: version}
+	}
+	return Decision{Effect: "allow", Reason: "explicit permission grant with no matching deny", PolicyVersion: version}
 }
 func prefixMatch(scope, resource string) bool {
 	return scope == resource || strings.HasSuffix(scope, "*") && strings.HasPrefix(resource, strings.TrimSuffix(scope, "*"))
@@ -359,6 +373,10 @@ func (m *MemoryService) PutTaskOutput(record platform.MemoryRecord) (platform.Me
 }
 
 func (m *MemoryService) PutTaskOutputAudited(ctx context.Context, record platform.MemoryRecord, event platform.AuditEvent) (platform.MemoryRecord, error) {
+	return m.PutTaskOutputAuditedStatus(ctx, record, event, "awaiting_verification")
+}
+
+func (m *MemoryService) PutTaskOutputAuditedStatus(ctx context.Context, record platform.MemoryRecord, event platform.AuditEvent, nextStatus string) (platform.MemoryRecord, error) {
 	prepared, err := m.prepare(record)
 	if err != nil {
 		return platform.MemoryRecord{}, err
@@ -366,10 +384,21 @@ func (m *MemoryService) PutTaskOutputAudited(ctx context.Context, record platfor
 	if prepared.Scope != "task-private" || prepared.SourceTask == "" {
 		return platform.MemoryRecord{}, errors.New("task output must have task-private scope and a source task")
 	}
-	if err := m.store.CompleteTaskWithMemoryAndAudit(ctx, prepared.SourceTask, prepared, event); err != nil {
+	if err := m.store.CompleteTaskWithMemoryAndAuditStatus(ctx, prepared.SourceTask, prepared, event, nextStatus); err != nil {
 		return platform.MemoryRecord{}, err
 	}
 	return prepared, nil
+}
+
+func (m *MemoryService) CompleteVerifierRetry(ctx context.Context, record platform.MemoryRecord, event platform.AuditEvent) error {
+	prepared, err := m.prepare(record)
+	if err != nil {
+		return err
+	}
+	if prepared.Scope != "task-private" || prepared.Category != "agent-output" || prepared.SourceTask == "" {
+		return errors.New("verifier retry output must be task-private agent output")
+	}
+	return m.store.CompleteVerifierRetry(ctx, prepared.SourceTask, prepared, event)
 }
 
 func (m *MemoryService) prepare(record platform.MemoryRecord) (platform.MemoryRecord, error) {
@@ -556,9 +585,11 @@ func prepareSkill(skill platform.Skill) (platform.Skill, error) {
 	if skill.SourceURL == "" || skill.CommitSHA == "" || skill.ContentHash == "" {
 		return platform.Skill{}, errors.New("skill requires source URL, commit SHA and content hash")
 	}
-	if skill.SecurityStatus == "" {
-		skill.SecurityStatus = "pending"
-	}
+	// The owner-facing registration API records a source for later review; it
+	// must never mark a package as installed or scan-passing. Only the trusted
+	// parent installer can persist the installed state after validating bytes.
+	skill.SecurityStatus = "pending"
+	skill.Compatibility = "manual-registration-only"
 	if skill.ID == "" {
 		skill.ID = newID()
 	}

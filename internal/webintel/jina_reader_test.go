@@ -42,7 +42,7 @@ func TestJinaReaderRejectsPrivateURL(t *testing.T) {
 }
 
 func TestURLDNSValidationRejectsReservedRanges(t *testing.T) {
-	for _, raw := range []string{"100.64.0.1", "192.0.2.1", "198.18.0.1", "2001:db8::1", "::ffff:127.0.0.1"} {
+	for _, raw := range []string{"100.64.0.1", "192.0.2.1", "198.18.0.1", "2001:db8::1", "::ffff:127.0.0.1", "64:ff9b::808:808", "64:ff9b:1::808:808", "100::1", "3fff::1", "4000::1"} {
 		t.Run(raw, func(t *testing.T) {
 			_, err := validatePublicURLWithLookup(context.Background(), "https://rebind.example/", func(context.Context, string, string) ([]net.IP, error) {
 				return []net.IP{net.ParseIP(raw)}, nil

@@ -2,6 +2,8 @@ package agenttools
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
 	"strings"
 
 	"google.golang.org/adk/v2/agent"
@@ -48,6 +50,9 @@ func NewBoundFetch(service *webintel.Service, gateway *controlplane.ExecutionGat
 func (b *BoundFetch) Tool() tool.Tool { return b.tool }
 
 func (b *BoundFetch) run(ctx agent.Context, args FetchArgs) (FetchResult, error) {
+	if err := executionAllowsTool(ctx, "open_url"); err != nil {
+		return FetchResult{}, controlplane.ErrDenied
+	}
 	if strings.TrimSpace(args.URL) == "" {
 		return FetchResult{}, errors.New("URL is required")
 	}
@@ -60,7 +65,15 @@ func (b *BoundFetch) run(ctx agent.Context, args FetchArgs) (FetchResult, error)
 	}
 	response, err := b.service.Fetch(ctx, webintel.FetchRequest{URL: args.URL})
 	if err != nil {
+		resource := "public-web"
+		if parsed, parseErr := url.Parse(args.URL); parseErr == nil {
+			resource = parsed.Host
+		}
+		_ = b.gateway.RecordToolActivityContext(ctx, leaseID, "research.page.open_failed", resource, "url="+scrubActivityText(args.URL, 500)+" · error="+scrubActivityText(err.Error(), 600))
 		return FetchResult{}, err
+	}
+	if parsed, parseErr := url.Parse(response.URL); parseErr == nil {
+		_ = b.gateway.RecordToolActivityContext(ctx, leaseID, "research.page.opened", parsed.Host, fmt.Sprintf("provider=%s · page=%s · sha256=%s", response.Provider, scrubActivityText(response.URL, 700), response.ContentHash))
 	}
 	return FetchResult{Provider: response.Provider, URL: response.URL, Content: response.Content, ContentHash: response.ContentHash}, nil
 }

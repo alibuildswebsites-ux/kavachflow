@@ -136,7 +136,22 @@ func isPublicAddress(address net.IP) bool {
 	if address == nil || !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || address.IsUnspecified() || address.IsMulticast() {
 		return false
 	}
-	blocked := []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "fec0::/10"}
+	if address.To4() == nil {
+		// Global IPv6 unicast allocations are within 2000::/3. In addition to
+		// Go's address predicates, reject translation, discard, transition, and
+		// documentation ranges listed by IANA; translation prefixes can route
+		// an embedded private IPv4 address despite appearing globally scoped.
+		_, globalIPv6, _ := net.ParseCIDR("2000::/3")
+		if !globalIPv6.Contains(address) {
+			return false
+		}
+	}
+	blocked := []string{
+		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+		"198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+		"64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32",
+		"2002::/16", "3fff::/20", "fec0::/10",
+	}
 	for _, rawPrefix := range blocked {
 		_, prefix, err := net.ParseCIDR(rawPrefix)
 		if err == nil && prefix.Contains(address) {

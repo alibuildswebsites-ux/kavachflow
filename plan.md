@@ -6,7 +6,7 @@
 
 **Research date:** November 9, 2026
 
-**Implementation status:** Local control-plane and worker hardening is implemented and under verification: fail-closed API authentication, OIDC/JWKS owner allowlisting, authorization-code login with PKCE/state/nonce, Redis-backed owner sessions, HttpOnly cookies, CSRF checks and configurable MFA-claim enforcement, TLS startup gates, one-time lease-bound approvals, exact-action approval details and change requests in the dashboard, visible global kill-switch state and confirmed activation/resumption, PostgreSQL-authoritative kill/revocation state used by both API and worker with transactional audit, Redis quota state, atomic task claims and audited result persistence, a PostgreSQL transactional task outbox with idempotent Redis publication, durable PostgreSQL repositories and ADK sessions, bounded Redis worker recovery, pre-dispatch Gemini quota reservations, gateway-bound search and extraction, redirect-blocking/reserved-address URL checks, a rootless-only digest-pinned sandbox runner, encrypted credential storage, evidence checks, skill scanning and HTTP `Retry-After` propagation. Migrations `007-canonical-policy-state` and `008-evidence-retention` and their local rollback coverage are implemented; staging proof remains. Live staging, MFA provider configuration validation, remaining dashboard CRUD, worker-to-sandbox/browser wiring, signed manifests and disaster recovery remain open.
+**Implementation status:** Local control-plane and worker hardening is implemented and under verification: fail-closed API authentication, single-owner username/password login with scrypt password hashing, Redis-backed owner sessions, Secure HttpOnly cookies, CSRF checks and per-client login throttling, TLS startup gates, one-time lease-bound approvals, exact-action approval details and change requests in the dashboard, visible global kill-switch state and confirmed activation/resumption, PostgreSQL-authoritative kill/revocation state used by both API and worker with transactional audit, Redis quota state, atomic task claims and audited result persistence, a PostgreSQL transactional task outbox with idempotent Redis publication, durable PostgreSQL repositories and ADK sessions, bounded Redis worker recovery, pre-dispatch Gemini quota reservations, gateway-bound search and extraction, redirect-blocking/reserved-address URL checks, a rootless-only digest-pinned sandbox runner, encrypted credential storage, evidence checks, skill scanning and HTTP `Retry-After` propagation. Migrations `007-canonical-policy-state` and `008-evidence-retention` and their local rollback coverage are implemented; staging proof remains. Live staging, password rotation and rate-limit validation, remaining dashboard CRUD, worker-to-sandbox/browser wiring, signed manifests and disaster recovery remain open.
 
 ## 1. Executive decision
 
@@ -38,13 +38,13 @@ Recommended baseline:
 |---|---|---|
 | 0 Technical validation | Local Go runtime, policy and provider adapters implemented | Live free-provider entitlement and VPS capability checks remain environment-dependent |
 | 1 Control plane/database | PostgreSQL repository adapter, explicit migrations, current-role RLS, production runtime-role validation, atomic task-plus-outbox creation, and integration cases for outbox rollback/publishing added | Must be exercised by CI and against staging, including non-superuser migration and restore paths |
-| 2 Permissions/approvals | OIDC resource authentication, authorization-code PKCE login, nonce/state validation, Redis sessions, CSRF-protected HttpOnly cookies, configurable MFA-claim checks, execution gateway and one-time approval consumption added | Provider-specific MFA configuration and live end-to-end IdP/session tests remain |
+| 2 Permissions/approvals | single-owner scrypt password login, Redis sessions, CSRF-protected HttpOnly cookies, per-client login throttling, execution gateway and one-time approval consumption added | Password rotation, failed-login throttling and live Redis-backed session/recovery tests remain |
 | 3 Parent/worker runtime | ADK Go v2 durable-session handler, transactional PostgreSQL outbox, outbox-ID-deduplicated Redis publication, task recovery, atomic task claims, lease gateway, structured Gemini and HTTP retry delays, bounded backoff/dead-letter stream added | Live retry/failover behavior, signed manifests and sandbox lifecycle integration remain |
 | 4 Free Web Intelligence | Provider adapters, gateway-bound ADK search/fetch tools, PostgreSQL-backed search/fetch evidence, cross-process reads, local passage hashes, bounded evidence pagination, atomically audited owner create/delete, and opt-in bounded retention implemented locally | PostgreSQL retention rollback test still needs a live database; Agent Browser sandbox and 50-query benchmark remain |
 | 5 Skills | Registry, content hashing and dangerous-script scan implemented | ADK SkillToolset loading and sandbox evaluation remain |
 | 6 Persistent memory | Scoped service and PostgreSQL repository added | Derived-index deletion, retrieval benchmark and production isolation tests remain |
 | 7 Credentials/quota | Project-aware Redis quota reservations guard web and Gemini requests; encrypted local vault primitive added | Secret Manager/KMS integration, exact provider reconciliation and staging limit calibration remain |
-| 8 Hardening | Security headers, fail-closed startup, OIDC validation, database role checks, CI gates, bounded Compose service resources, and a rootless-only sandbox runner with digest-pinned images and confined workspaces added | Worker/browser lifecycle wiring, verified cgroup enforcement, backup/restore and independent penetration testing remain |
+| 8 Hardening | Security headers, fail-closed startup, owner password authentication, database role checks, CI gates, bounded Compose service resources, and a rootless-only sandbox runner with digest-pinned images and confined workspaces added | Worker/browser lifecycle wiring, verified cgroup enforcement, backup/restore and independent penetration testing remain |
 
 ## 2. Research validation and corrections
 
@@ -749,14 +749,12 @@ The repository is **not production-ready**. The next work should be executed in 
    propagated through search-provider fallback, exposed on the HTTP API, and persisted for
    worker retries. Verify this against live Redis/Gemini/provider 429s, prevent task restart
    storms, and reconcile estimates against actual model usage and AI Studio limits.
-5. **Identity and secrets:** OIDC authorization-code flow with PKCE, state/nonce validation,
-   owner-subject allowlisting, Redis-backed opaque sessions, CSRF-protected HttpOnly/Secure
-   cookies, logout and configurable MFA-claim enforcement are implemented. Next configure and
-   test the selected identity provider's MFA claim, callback registration, issuer/key rotation,
-   and session invalidation in staging. Successful session creation is audited before its cookie
-   is issued; logout revokes the session and audits the decision. Existing sessions are rejected
-   after owner-subject allowlist or required MFA-claim changes. Integrate managed KMS/Secret
-   Manager for credentials.
+5. **Identity and secrets:** single-owner username/password login with scrypt password-hash validation,
+   Redis-backed opaque sessions, CSRF-protected HttpOnly/Secure cookies, same-origin login checks
+   and bounded per-client login attempts are implemented. Next test password rotation, rate-limit
+   behavior, session expiry/revocation and recovery in staging. Successful session creation is
+   audited before its cookie is issued; logout revokes the session and audits the decision.
+   Integrate managed KMS/Secret Manager for credentials.
 6. **Owner interface and audited mutations:** permission changes, approval lifecycle (request,
    decision, expiration and one-time consumption), and owner agent/memory/skill writes now pair
    state and audit in repository transactions. Worker result memory, the task transition to
@@ -794,7 +792,7 @@ rollback cases in CI/staging; complete dashboard CRUD and real-time task/approva
 - Approval requests, decisions, expirations and one-time consumption pair their state changes with audit writes; local behavior is covered, and PostgreSQL audit-failure rollback coverage awaits a live test database.
 - Owner agent creation, memory create/delete and skill registration now pair the row mutation and audit event in one repository transaction; API coverage passes locally and tagged PostgreSQL rollback tests await a live test database.
 - Worker result memory, task status transition and output audit now commit atomically; worker failure audit writes fail closed. Local behavior passes, while PostgreSQL audit-failure rollback coverage awaits a live database.
-- Dashboard authentication now redirects through OIDC authorization code with PKCE, one-time state, ID-token nonce validation, subject allowlisting, optional configured MFA-claim enforcement, and Redis-backed opaque sessions. Browser API writes require a session-bound CSRF header; session cookies are HttpOnly, SameSite Strict and Secure in production. Mock-provider, session/CSRF and local tests pass; real IdP, MFA, Redis outage/failover and production TLS validation remain staging requirements.
+- Dashboard authentication now uses the configured single-owner username/password and a scrypt password hash, with Redis-backed opaque sessions. Browser API writes require a session-bound CSRF header; session cookies are HttpOnly, SameSite Strict and Secure behind the trusted HTTPS proxy. Password rotation, throttling, Redis outage/failover and production TLS validation remain staging requirements.
 - Final local verification after the policy-state changes: race tests and vet passed; tagged integration suite passed with external-service cases skipped; full build, module consistency, whitespace checks and JavaScript syntax passed. Running with `KAVACHFLOW_REQUIRE_INTEGRATION=1` correctly failed because PostgreSQL and Redis are unavailable locally.
 - PostgreSQL now stores emergency kill/revocation state and its audit event transactionally. The unit path passes; new tagged integration cases cover restricted-role reads, state changes and audit-failure rollback but require the CI/staging database to execute.
 - Sandbox startup now rejects rootless Docker when it reports anything other than cgroup v2 plus the systemd driver; tests cover both rejected configurations. This is a precondition check only: delegated controllers and effective runtime limits still require inspection on a staging host.
@@ -815,3 +813,41 @@ rollback cases in CI/staging; complete dashboard CRUD and real-time task/approva
   PostgreSQL and Redis are not available locally. This is not evidence of live integration success.
 - A PostgreSQL/Redis CI workflow is present, but this worktree has no configured Git remote, so
   there is no remote workflow result yet.
+
+### Live task-flow validation — 2026-11-13
+
+- Fixed the PostgreSQL task-list scanner and added a real PostgreSQL regression fixture; the upgrade integration fixture now applies migration 020. Full platform PostgreSQL integration tests pass on an isolated PostgreSQL 16 cluster.
+- The verifier now uses the ADK `OutputSchema` path and a simplified Gemini-compatible schema, while application-level evidence/schema checks remain strict. The live smoke retry reached Gemini but received a transient 503 high-demand response; it remained `needs_owner` and was not auto-approved.
+- Deployed API and worker binaries; both services are active and enabled at boot. The worker consumed four pre-existing queued test tasks; all remain awaiting owner review. Playwright confirmed all four are visible and the smoke output was persisted.
+- Full unit, race, vet, JavaScript syntax, formatting and diff checks pass. Remaining worker prerequisites: dedicated `GH_TOKEN` for GitHub skill operations and explicit rootless-Docker sandbox provisioning for isolated code execution.
+
+### Dashboard structural and responsive hardening — 2026-11-13
+
+- Applied the installed UI/UX skill set; preserved KavachFlow's established editorial type, warm paper surfaces and green identity instead of replacing them with a generic template.
+- Reworked dashboard orientation around owner attention, execution stages, verification and latest task activity; all counts use the existing overview response.
+- Added skip navigation, focus management, semantic navigation links, scrollable accessible table regions, busy state, refresh and unsaved-form protection.
+- Fixed phone, 320px, tablet, desktop and short-landscape layout behavior; increased primary action/input targets and retained reduced-motion handling.
+- Playwright validated 320×720, 390×844, 768×1024, 1024×768 and 844×390; no viewport overflow found. Mobile link routing, More menu, history, keyboard skip link, theme switching and focus behavior verified. Browser console had zero errors/warnings. Owner-protected workflows were not exercised because the Playwright session was anonymous.
+- Full Go tests, vet, JavaScript syntax, diff check and production build passed. API/dashboard binary deployed; health and readiness checks passed. Rollback backup: `/opt/kavachflow/kavachflow.pre-ui-final-20261113`.
+
+## Follow-up — 2026-11-14
+
+- Mobile Tasks surfaces now explicitly fill the available viewport, the dock is opaque, and the stylesheet URL is versioned to prevent stale mobile browser CSS.
+- Parent specialist delegation now rejects source-backed research manifests that grant `search_web` without `open_url`.
+- Parent runtime no longer exposes ephemeral agent-message tools; it should use the durable child-report resume path.
+- Worker model-call budget is now loaded as 16 by the running service (previous process still had 8).
+- Verified: full Go suite, race suite, vet, diff checks, and Playwright responsive viewport checks (320, 390, 508, 834 portrait, 844x390 landscape).
+- Not yet verified live: authenticated owner task creation and a new end-to-end Gemini parent→specialist→parent-review run. Current Playwright browser is signed out. The existing paper task remains awaiting owner verification; the accepted smoke-test root task is preserved as recorded.
+
+### Chat-first orchestration workspace — 2026-11-15
+
+- The root dashboard route is the primary parent-orchestrator chat. Owner task submission remains a single natural-language composer; task/agent management screens remain available as secondary management surfaces rather than separate work-submission flows.
+- The transcript includes the owner prompt, parent status, parent runtime configuration, delegated child tasks and their actual profiles/skills, signed agent-to-agent requests/replies, saved results, skill discovery/install evidence, web research activity, approvals and merge/file-claim activity.
+- Added task-tree-scoped bulk queries for descendant tasks, agent messages, audit events and latest outputs. The API is bounded and reports truncated views.
+- The transcript deliberately distinguishes tool authorization from tool completion, successful operations from failed operations, and approved skills available to an agent from skills it actually used. It does not expose internal model reasoning.
+- Research and skill-install failures are now persisted as bounded, redacted audit activity and rendered in the chat.
+- Visual changes preserve the existing KavachFlow theme and Instrument Serif/Inter typography. Final deployment remains gated on a full test pass, backup-first API/worker replacement, and Playwright validation at desktop and mobile widths. Authenticated production transcript testing still requires an owner-authenticated browser session.
+
+- Final chat-timeline-v2 deployment: API SHA-256 `8da3de9bbaeba650b9291d1851fcf8a1a78b382ffd234d44c1bb02fcc86355ef`; API rollback copy `/opt/kavachflow/kavachflow.pre-chat-timeline-v2-20261115-094820`. Worker remains SHA-256 `85c704520093b28c3ab19e363d886459dcd341a4ae6feb4dd9923619c189b3d4` and active.
+- Full Go tests, race tests, vet, build, JavaScript syntax and diff checks pass. Playwright mock-fixture transcript test exercises parent setup, skill discovery/install, two specialists, agent request/reply, outputs, history, new conversation, multiline composer and six responsive viewports. Fixture was loopback-only and removed.
+- Production public shell/asset/health checks pass; production owner browser remains signed out, so authenticated live conversation interaction and a new LLM end-to-end workflow are intentionally not claimed as verified. No production task was created or changed.

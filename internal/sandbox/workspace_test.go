@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newWorkspaceTestManager(t *testing.T, maxWorkspace, maxArtifacts int64, maxFiles int) *WorkspaceManager {
@@ -262,6 +263,47 @@ func TestWorkspaceManagerHonorsContextCancellation(t *testing.T) {
 	}{name: "a.txt", data: "a"})))
 	if !errors.Is(err, context.Canceled) || len(refs) != 0 {
 		t.Fatalf("canceled export = refs=%+v err=%v", refs, err)
+	}
+}
+
+func TestArtifactStoreLockCoordinatesExportVerificationAndDeletion(t *testing.T) {
+	artifactRoot := t.TempDir()
+	manager, err := NewWorkspaceManager(WorkspaceConfig{Root: t.TempDir(), ArtifactRoot: artifactRoot, MaxWorkspaceBytes: 1024, MaxArtifactBytes: 1024, MaxArtifactFiles: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := manager.ExportTar(context.Background(), "task_123", bytes.NewReader(tarFixture(t, struct {
+		name, data string
+		typeflag   byte
+	}{name: "out.txt", data: "verified"})))
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("export refs=%+v err=%v", refs, err)
+	}
+	unlock, err := manager.AcquireArtifactStoreLock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	other, err := NewWorkspaceManager(WorkspaceConfig{Root: t.TempDir(), ArtifactRoot: artifactRoot, MaxWorkspaceBytes: 1024, MaxArtifactBytes: 1024, MaxArtifactFiles: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.AcquireArtifactStoreLock(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		unlock()
+		t.Fatalf("bounded lock wait error=%v want context.DeadlineExceeded", err)
+	}
+	if err := manager.VerifyArtifact(context.Background(), refs[0]); err != nil {
+		unlock()
+		t.Fatalf("verify immutable export while holding store lock: %v", err)
+	}
+	unlock()
+	merger, err := NewProjectMerger(t.TempDir(), artifactRoot, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := merger.RemoveArtifact(context.Background(), refs[0].ID); err != nil {
+		t.Fatalf("cross-service artifact removal: %v", err)
 	}
 }
 

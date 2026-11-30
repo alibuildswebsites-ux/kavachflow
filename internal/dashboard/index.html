@@ -1,41 +1,120 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#faf9f6">
+  <meta name="color-scheme" content="light dark">
   <title>KavachFlow Control Plane</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js" defer></script>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/fonts/inter-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css?v=20261115-chat-timeline-v2">
+  <script src="/app.js?v=20261115-chat-timeline-v2" defer></script>
 </head>
 <body>
-  <div class="shell">
-    <aside class="nav">
-      <div class="brand">KavachFlow</div>
-      <button class="active" data-view="overview">Overview</button>
-      <button data-view="agents">Agents</button>
-      <button data-view="tasks">Tasks</button>
-      <button data-view="approvals">Approvals</button>
-      <button data-view="memory">Memory</button>
-      <button data-view="skills">Skills</button>
-      <button data-view="permissions">Permissions</button>
-      <button data-view="research">Web Research</button>
-      <button data-view="audit">Activity &amp; Audit</button>
-    </aside>
-    <main class="main">
-      <div class="top">
-        <div>
-          <h1 id="title">Overview</h1>
-          <div class="muted">Owner-controlled local development control plane</div>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="workspace-sidebar" aria-label="KavachFlow workspace navigation">
+      <a class="brand" href="/" aria-label="KavachFlow home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 34 34" fill="none"><path d="M17 2.8 29.2 9.7v14.6L17 31.2 4.8 24.3V9.7L17 2.8Z" stroke="currentColor" stroke-width="1.5"/><path d="m10 21 7-10 7 10M12.8 17h8.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="brand-wordmark"><span class="brand-name">KavachFlow<span class="brand-period">.</span></span><small>OWNER CONTROL PLANE</small></span>
+      </a>
+
+      <button class="sidebar-new-chat" id="sidebar-new-chat" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>New conversation</span>
+        <kbd>⌘ K</kbd>
+      </button>
+      <section class="sidebar-conversations" aria-label="Your conversations">
+        <div class="sidebar-section-head"><span>RECENT CONVERSATIONS</span><span id="conversation-count">0</span></div>
+        <div id="conversation-list" class="conversation-list"><div class="conversation-list-empty">Your conversations will appear here.</div></div>
+      </section>
+      <details class="sidebar-management">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.2.9-1.2 2.1-1.4-.6a8 8 0 0 1-1.6.9l-.2 1.5h-2.5l-.2-1.5a8 8 0 0 1-1.6-.9l-1.4.6-1.2-2.1 1.2-.9a7 7 0 0 1 0-1.8l-1.2-.9 1.2-2.1 1.4.6a8 8 0 0 1 1.6-.9l.2-1.5h2.5l.2 1.5a8 8 0 0 1 1.6.9l1.4-.6 1.2 2.1-1.2.9a7 7 0 0 1 0 1.8Z" transform="translate(-2 -1)"/></svg><span>Management &amp; settings</span><span class="management-chevron">⌄</span></summary>
+      <nav class="nav" aria-label="Primary navigation">
+        <div class="nav-group">
+          <p class="nav-heading">COMMAND CENTER</p>
+          <a class="nav-item active" data-view="overview" href="/overview">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Overview</span>
+          </a>
         </div>
-        <span id="status" class="pill">disconnected</span>
+
+        <div class="nav-group">
+          <p class="nav-heading">OPERATIONS</p>
+          <a class="nav-item" data-view="agents" href="/agents"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M9 7V5.8a3 3 0 0 1 6 0V7M8.5 13h.01M15.5 13h.01M9 16.5c1.8 1.2 4.2 1.2 6 0"/></svg><span>Agents</span></a>
+          <a class="nav-item" data-view="tasks" href="/tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 .8.8L5.8 5M3.5 12l.8.8 1.5-1.6M3.5 18l.8.8 1.5-1.6"/></svg><span>Tasks</span></a>
+          <a class="nav-item" data-view="artifacts" href="/artifacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h5l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11Z"/><path d="M3.5 10h17"/></svg><span>Artifacts</span></a>
+          <a class="nav-item" data-view="approvals" href="/approvals"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5.2c0 4.2-3.1 7.3-8 8.8-4.9-1.5-8-4.6-8-8.8V7l8-3.5Z"/><path d="m8.5 12 2.2 2.2 4.8-4.8"/></svg><span>Approvals</span><span class="nav-indicator" aria-hidden="true"></span></a>
+        </div>
+
+        <div class="nav-group">
+          <p class="nav-heading">INTELLIGENCE</p>
+          <a class="nav-item" data-view="research" href="/research"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5M8 10.8h5.6M10.8 8v5.6"/></svg><span>Web Research</span></a>
+          <a class="nav-item" data-view="memory" href="/memory"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.2a3 3 0 0 0-5.4 1.7 3.2 3.2 0 0 0-2 5.5 3.1 3.1 0 0 0 1.8 5.4A3.1 3.1 0 0 0 12 19.8V4.2Z"/><path d="M12 4.2a3 3 0 0 1 5.4 1.7 3.2 3.2 0 0 1 2 5.5 3.1 3.1 0 0 1-1.8 5.4 3.1 3.1 0 0 1-5.6 3V4.2ZM8.5 9.2c1.2 0 2 .8 2 2M15.5 9.2c-1.2 0-2 .8-2 2M8.5 15c1.2 0 2 .8 2 2M15.5 15c-1.2 0-2 .8-2 2"/></svg><span>Memory</span></a>
+          <a class="nav-item" data-view="skills" href="/skills"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5H8.5a2.5 2.5 0 1 0 0 5H5.8a2.3 2.3 0 1 0 0 4.6H8a2.4 2.4 0 1 0 0 4.8h4v-14.4Z"/><path d="M12 3.5h3.5a2.5 2.5 0 1 1 0 5h2.2a2.3 2.3 0 1 1 0 4.6H16a2.4 2.4 0 1 1 0 4.8h-4"/></svg><span>Skills</span></a>
+        </div>
+
+        <div class="nav-group">
+          <p class="nav-heading">GOVERNANCE</p>
+          <a class="nav-item" data-view="permissions" href="/permissions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20 7v5.2c0 4.2-3.1 7.3-8 8.8-4.9-1.5-8-4.6-8-8.8V7l8-3.5Z"/><path d="M12 8v4M12 16h.01"/></svg><span>Permissions</span></a>
+          <a class="nav-item" data-view="keys" href="/keys"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15.5" r="4.5"/><path d="m11.4 12.1 8-8 2 2-2 2 1.5 1.5-2.1 2.1-1.5-1.5-2.5 2.5"/></svg><span>Credentials</span></a>
+          <a class="nav-item" data-view="audit" href="/audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h3l2.2-5 4.1 10 2.2-5h5.5"/><path d="M4 4.5h16v15H4z" opacity=".3"/></svg><span>Activity &amp; Audit</span></a>
+        </div>
+      </nav>
+      </details>
+      <div class="sidebar-bottom">
+        <div class="sidebar-security"><span class="security-dot"></span><span>Owner-controlled environment</span></div>
+        <div class="sidebar-footnote">Made for careful automation.<br>Built around human oversight.</div>
       </div>
-      <form id="auth" class="auth" autocomplete="off">
-        <button id="connect" type="submit">Sign in with owner identity provider</button>
-        <button id="disconnect" type="button" hidden>Disconnect</button>
-      </form>
-      <section id="content" aria-live="polite"></section>
-    </main>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-label="Open conversation sidebar" aria-expanded="false" aria-controls="workspace-sidebar">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div class="topbar-context">
+            <span class="topbar-mark" aria-hidden="true">K.</span>
+            <span class="topbar-separator">/</span>
+            <span id="section-label">CHAT WORKSPACE</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="new-chat-topbar" class="icon-button new-chat-topbar" type="button" aria-label="Start a new conversation" title="New conversation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <span id="status" class="connection-status is-disconnected" role="status" aria-live="polite"><span class="connection-dot"></span><span>Disconnected</span></span>
+          <button id="refresh-view" class="icon-button refresh-button" type="button" aria-label="Refresh current view" title="Refresh current view" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.8-3L4 10"/><path d="M4 5v5h5M4 13a8 8 0 0 0 14.8 3L20 14"/><path d="M20 19v-5h-5"/></svg>
+          </button>
+          <button id="theme-toggle" class="icon-button theme-toggle" type="button" aria-label="Switch to dark theme" title="Switch theme">
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.2 15.2A8.2 8.2 0 0 1 8.8 3.8 8.8 8.8 0 1 0 20.2 15.2Z"/></svg>
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
+          </button>
+          <div id="auth" class="auth">
+            <button id="connect" class="connect-button" type="button">Sign in</button>
+            <button id="disconnect" class="disconnect-button" type="button" hidden>Sign out</button>
+          </div>
+        </div>
+      </header>
+
+      <main class="main" id="main-content" tabindex="-1">
+        <div class="page-heading">
+          <div class="page-heading-copy">
+            <h1 id="title" tabindex="-1">Overview</h1>
+            <p id="page-description">A considered view of your agents, work, and safeguards.</p>
+          </div>
+          <div class="page-heading-aside"><span class="live-marker"></span><span>SINGLE-OWNER CONSOLE</span></div>
+        </div>
+        <section id="content" aria-busy="false"></section>
+        <footer class="workspace-footer"><span>KAVACHFLOW <span class="footer-dot">·</span> OWNER CONTROL PLANE</span><span>Human oversight, by design.</span></footer>
+      </main>
+    </div>
   </div>
+
+  <button id="sidebar-backdrop" class="sidebar-backdrop" type="button" aria-label="Close conversation sidebar" hidden></button>
 </body>
 </html>

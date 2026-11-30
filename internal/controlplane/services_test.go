@@ -3,6 +3,7 @@ package controlplane
 import (
 	"errors"
 	"testing"
+
 	"time"
 
 	"github.com/kavachflow/kavachflow/internal/platform"
@@ -126,5 +127,39 @@ func TestPublicURLBlocksPrivateTargets(t *testing.T) {
 	}
 	if err := ValidatePublicURL("https://example.com"); err != nil {
 		t.Fatalf("public URL rejected: %v", err)
+	}
+}
+
+func TestPolicyDenyOverridesAllowRegardlessOfInsertionOrder(t *testing.T) {
+	for _, rules := range [][]platform.ToolPermission{
+		{
+			{AgentID: "parent-orchestrator", Tool: "search_web", Resource: "public-web", Operation: "read", Effect: "allow"},
+			{AgentID: "parent-orchestrator", Tool: "search_web", Resource: "public-web/private", Operation: "read", Effect: "deny"},
+		},
+		{
+			{AgentID: "parent-orchestrator", Tool: "search_web", Resource: "public-web/private", Operation: "read", Effect: "deny"},
+			{AgentID: "parent-orchestrator", Tool: "search_web", Resource: "public-web", Operation: "read", Effect: "allow"},
+		},
+	} {
+		store := platform.NewStore()
+		for _, rule := range rules {
+			store.SetPermission(rule)
+		}
+		policy := NewPolicyEngine(store)
+		got := policy.Evaluate("parent-orchestrator", "search_web", "public-web/private", "read", false)
+		if got.Effect != "deny" {
+			t.Fatalf("explicit deny was shadowed by allow: %+v", got)
+		}
+	}
+}
+
+func TestPolicyMatchingApprovalRuleCannotBeBypassedByUnapprovedAllow(t *testing.T) {
+	store := platform.NewStore()
+	store.SetPermission(platform.ToolPermission{AgentID: "parent-orchestrator", Tool: "open_url", Resource: "public-web", Operation: "read", Effect: "allow"})
+	store.SetPermission(platform.ToolPermission{AgentID: "parent-orchestrator", Tool: "open_url", Resource: "public-web", Operation: "read", Effect: "allow", Approval: true})
+	policy := NewPolicyEngine(store)
+	got := policy.Evaluate("parent-orchestrator", "open_url", "public-web", "read", false)
+	if got.Effect != "approval_required" {
+		t.Fatalf("approval rule was shadowed by unapproved allow: %+v", got)
 	}
 }

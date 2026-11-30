@@ -3,6 +3,7 @@ package agenttools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"google.golang.org/adk/v2/agent"
@@ -51,6 +52,9 @@ func NewBoundSearch(service *webintel.Service, gateway *controlplane.ExecutionGa
 func (b *BoundSearch) Tool() tool.Tool { return b.tool }
 
 func (b *BoundSearch) run(ctx agent.Context, args SearchArgs) (SearchResult, error) {
+	if err := executionAllowsTool(ctx, "search_web"); err != nil {
+		return SearchResult{}, controlplane.ErrDenied
+	}
 	query := strings.TrimSpace(args.Query)
 	if query == "" {
 		return SearchResult{}, errors.New("search query is required")
@@ -70,7 +74,13 @@ func (b *BoundSearch) run(ctx agent.Context, args SearchArgs) (SearchResult, err
 	}
 	response, err := b.service.Search(context.Context(ctx), webintel.SearchRequest{Query: query, MaxResults: args.MaxResults, Domains: args.Domains})
 	if err != nil {
+		_ = b.gateway.RecordToolActivityContext(context.Context(ctx), leaseID, "research.search.failed", "web-search", "query="+scrubActivityText(query, 500)+" · error="+scrubActivityText(err.Error(), 600))
 		return SearchResult{}, err
+	}
+	// Keep the full query in the tool result for the model, but store only a
+	// bounded, secret-scrubbed summary in the owner-facing timeline.
+	if summary := scrubActivityText(query, 700); summary != "" {
+		_ = b.gateway.RecordToolActivityContext(context.Context(ctx), leaseID, "research.search.completed", "web-search", fmt.Sprintf("provider=%s · results=%d · query=%s", response.Provider, len(response.Results), summary))
 	}
 	return SearchResult{Provider: response.Provider, Results: response.Results}, nil
 }

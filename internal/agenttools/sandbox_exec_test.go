@@ -2,6 +2,8 @@ package agenttools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -57,6 +59,9 @@ func newSandboxExecTest(t *testing.T, allow bool) (*BoundSandboxExec, *sandboxRu
 	policy := controlplane.NewPolicyEngine(store)
 	gateway := controlplane.NewExecutionGateway(store, policy, controlplane.NewApprovalBroker(store, policy), controlplane.NewQuotaManager())
 	task := store.CreateTask(platform.Task{Objective: "run isolated code", AgentID: "parent-orchestrator"})
+	if !store.ClaimTask(task.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("parent task claim failed")
+	}
 	lease, err := gateway.BeginContext(context.Background(), "parent-orchestrator", task.ID, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -69,14 +74,24 @@ func newSandboxExecTest(t *testing.T, allow bool) (*BoundSandboxExec, *sandboxRu
 			t.Fatal(err)
 		}
 	}
+	artifactRoot := t.TempDir()
 	manager, err := sandbox.NewWorkspaceManager(sandbox.WorkspaceConfig{
-		Root: t.TempDir(), ArtifactRoot: t.TempDir(), MaxWorkspaceBytes: 1024, MaxArtifactBytes: 1024, MaxArtifactFiles: 10,
+		Root: t.TempDir(), ArtifactRoot: artifactRoot, MaxWorkspaceBytes: 1024, MaxArtifactBytes: 1024, MaxArtifactFiles: 10,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	image := "registry.example/worker@sha256:" + strings.Repeat("a", 64)
-	fake := &sandboxRunnerFake{result: sandbox.Result{Code: 0, Stdout: "done", Artifacts: []sandbox.ArtifactRef{{ID: "sha256:abcd", Name: "result.txt", SHA256: "abcd", Size: 4}}}}
+	contentHash := sha256.Sum256([]byte("test"))
+	digest := hex.EncodeToString(contentHash[:])
+	objectDir := filepath.Join(artifactRoot, "objects", digest[:2])
+	if err := os.MkdirAll(objectDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(objectDir, digest), []byte("test"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	fake := &sandboxRunnerFake{result: sandbox.Result{Code: 0, Stdout: "done", Artifacts: []sandbox.ArtifactRef{{ID: "sha256:" + digest, Name: "result.txt", SHA256: digest, Size: 4}}}}
 	tool, err := NewBoundSandboxExec(fake, manager, gateway, image)
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +134,9 @@ func TestSandboxExecRequiresTaskBoundLease(t *testing.T) {
 }
 
 func TestSandboxExecRunsWithExplicitPermissionAndCleansWorkspace(t *testing.T) {
-	tool, runner, manager, _, lease := newSandboxExecTest(t, true)
+	tool, runner, manager, store, lease := newSandboxExecTest(t, true)
+	digestBytes := sha256.Sum256([]byte("test"))
+	digest := hex.EncodeToString(digestBytes[:])
 	result, err := tool.execute(context.Background(), lease.ID, lease.TaskID, SandboxExecArgs{
 		Command: "/bin/sh", Args: []string{"-c", "cat src/main.txt"},
 		Files: []SandboxFile{{Path: "src/main.txt", Content: "hello from task"}},
@@ -135,6 +152,10 @@ func TestSandboxExecRunsWithExplicitPermissionAndCleansWorkspace(t *testing.T) {
 	}
 	if result.ExitCode != 0 || result.Stdout != "done" || len(result.Artifacts) != 1 {
 		t.Fatalf("sandbox result = %+v", result)
+	}
+	artifacts, err := store.ListSandboxArtifacts(context.Background(), time.Time{}, "", 10)
+	if err != nil || len(artifacts) != 1 || artifacts[0].TaskID != lease.TaskID || artifacts[0].AgentID != "parent-orchestrator" || artifacts[0].SHA256 != digest {
+		t.Fatalf("durable artifact inventory=%+v err=%v", artifacts, err)
 	}
 	if _, err := os.Stat(runner.workspace.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("task workspace was not cleaned: %v", err)

@@ -3,6 +3,8 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,10 +14,11 @@ import (
 var ErrLease = errors.New("execution lease is invalid or revoked")
 
 type Lease struct {
-	ID        string
-	AgentID   string
-	TaskID    string
-	ExpiresAt time.Time
+	ID              string
+	AgentID         string
+	TaskID          string
+	ClaimGeneration int64
+	ExpiresAt       time.Time
 }
 
 // ExecutionGateway is the mandatory side-effect boundary for workers and
@@ -62,6 +65,8 @@ func (g *ExecutionGateway) BeginContext(ctx context.Context, agentID, taskID str
 	if assignedAgent == "" {
 		assignedAgent = "parent-orchestrator"
 	}
+	agent, agentExists := g.store.GetAgent(agentID)
+	agentReady := agentExists && (agent.Role == "orchestrator" || agent.Status == "active")
 	revoked := g.stopped[agentID]
 	if g.revocations != nil {
 		value, err := g.revocations.AgentRevoked(agentID)
@@ -70,13 +75,16 @@ func (g *ExecutionGateway) BeginContext(ctx context.Context, agentID, taskID str
 		}
 		revoked = revoked || value
 	}
-	if g.policy.GlobalKill() || !g.store.HasAgent(agentID) || !taskExists || assignedAgent != agentID || revoked {
+	if g.policy.GlobalKill() || !agentReady || !taskLeaseMatches(task, taskExists, agentID) || assignedAgent != agentID || revoked {
 		return Lease{}, ErrLease
 	}
 	if ttl <= 0 {
 		ttl = 10 * time.Minute
 	}
-	lease := Lease{ID: newID(), AgentID: agentID, TaskID: taskID, ExpiresAt: time.Now().UTC().Add(ttl)}
+	lease := Lease{
+		ID: newID(), AgentID: agentID, TaskID: taskID,
+		ClaimGeneration: task.ClaimGeneration, ExpiresAt: time.Now().UTC().Add(ttl),
+	}
 	if err := g.store.AppendAuditContext(ctx, platform.AuditEvent{Actor: agentID, TaskID: taskID, AgentID: agentID, Action: "execution.lease.created", Decision: "allow", Result: lease.ID}); err != nil {
 		return Lease{}, errors.New("execution lease audit is unavailable")
 	}
@@ -123,10 +131,58 @@ func (g *ExecutionGateway) SetAgentRevokedContext(ctx context.Context, agentID s
 	return nil
 }
 
+// End releases an invocation lease after its worker has finished. Leases are
+// process-local capabilities, so retaining completed entries would grow the
+// gateway map for the lifetime of a long-running worker.
+func (g *ExecutionGateway) End(leaseID string) {
+	if leaseID == "" {
+		return
+	}
+	g.mu.Lock()
+	delete(g.leases, leaseID)
+	g.mu.Unlock()
+}
+
+// RegisterSandboxArtifactsContext persists artifact ownership only while the
+// originating execution lease still names the assigned running task. The
+// repository repeats assignment/state validation and atomically writes audit.
+func (g *ExecutionGateway) RegisterSandboxArtifactsContext(ctx context.Context, leaseID string, artifacts []platform.SandboxArtifact) error {
+	lease, err := g.Check(leaseID)
+	if err != nil {
+		return ErrDenied
+	}
+	for _, artifact := range artifacts {
+		if artifact.TaskID != lease.TaskID || artifact.AgentID != lease.AgentID {
+			return ErrDenied
+		}
+	}
+	return g.store.RegisterSandboxArtifactsWithAudit(ctx, artifacts, platform.AuditEvent{
+		Actor: lease.AgentID, TaskID: lease.TaskID, AgentID: lease.AgentID,
+		Action: "sandbox.artifacts_registered", Decision: "allow",
+	})
+}
+
+func taskLeaseMatches(task platform.Task, exists bool, agentID string) bool {
+	if !exists || task.Status != "running" {
+		return false
+	}
+	assignedAgent := task.AgentID
+	if assignedAgent == "" {
+		assignedAgent = "parent-orchestrator"
+	}
+	return assignedAgent == agentID
+}
+
 func (g *ExecutionGateway) Check(leaseID string) (Lease, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	lease, ok := g.leases[leaseID]
+	if !ok {
+		return Lease{}, ErrLease
+	}
+	task, taskExists := g.store.GetTask(lease.TaskID)
+	agent, agentExists := g.store.GetAgent(lease.AgentID)
+	agentReady := agentExists && (agent.Role == "orchestrator" || agent.Status == "active")
 	revoked := g.stopped[lease.AgentID]
 	if g.revocations != nil {
 		value, err := g.revocations.AgentRevoked(lease.AgentID)
@@ -134,13 +190,46 @@ func (g *ExecutionGateway) Check(leaseID string) (Lease, error) {
 			revoked = true
 		}
 	}
-	if !ok || g.policy.GlobalKill() || revoked || time.Now().UTC().After(lease.ExpiresAt) {
-		if ok {
-			delete(g.leases, leaseID)
-		}
+	if !agentReady || !taskLeaseMatches(task, taskExists, lease.AgentID) || task.ClaimGeneration != lease.ClaimGeneration || g.policy.GlobalKill() || revoked || !time.Now().UTC().Before(lease.ExpiresAt) {
+		delete(g.leases, leaseID)
 		return Lease{}, ErrLease
 	}
 	return lease, nil
+}
+
+// RecordToolActivityContext records a bounded owner-visible summary after a
+// successful read-only research action. It never persists request bodies or
+// retrieved page content; the active lease is checked again at write time.
+func (g *ExecutionGateway) RecordToolActivityContext(ctx context.Context, leaseID, action, resource, summary string) error {
+	allowed := map[string]struct{}{
+		"research.search.completed": {},
+		"research.search.failed":    {},
+		"research.page.opened":      {},
+		"research.page.open_failed": {},
+	}
+	if _, ok := allowed[action]; !ok {
+		return errors.New("unsupported execution activity event")
+	}
+	lease, err := g.Check(leaseID)
+	if err != nil {
+		return ErrDenied
+	}
+	resource = strings.TrimSpace(resource)
+	summary = strings.TrimSpace(summary)
+	if len(resource) > 256 {
+		resource = resource[:256]
+	}
+	if len(summary) > 1200 {
+		summary = summary[:1200]
+	}
+	decision := "allow"
+	if strings.HasSuffix(action, ".failed") || strings.HasSuffix(action, ".open_failed") {
+		decision = "error"
+	}
+	return g.store.AppendAuditContext(ctx, platform.AuditEvent{
+		Actor: lease.AgentID, AgentID: lease.AgentID, TaskID: lease.TaskID,
+		Action: action, Decision: decision, Resource: resource, Result: summary,
+	})
 }
 
 func (g *ExecutionGateway) AuthorizeTool(leaseID, tool, operation, resource string, arguments any, approvalID, quotaProject string, estimatedTokens int) error {
@@ -172,7 +261,7 @@ func (g *ExecutionGateway) AuthorizeToolContext(ctx context.Context, leaseID, to
 			return err
 		}
 	}
-	if err := g.store.AppendAuditContext(ctx, platform.AuditEvent{Actor: lease.AgentID, TaskID: lease.TaskID, AgentID: lease.AgentID, Action: "tool.authorized", Decision: decision.Effect, Resource: resource, Result: "authorized"}); err != nil {
+	if err := g.store.AppendAuditContext(ctx, platform.AuditEvent{Actor: lease.AgentID, TaskID: lease.TaskID, AgentID: lease.AgentID, Action: "tool.authorized", Decision: decision.Effect, Resource: resource, Result: fmt.Sprintf("tool=%s authorized", tool)}); err != nil {
 		return errors.New("tool authorization audit is unavailable")
 	}
 	return nil

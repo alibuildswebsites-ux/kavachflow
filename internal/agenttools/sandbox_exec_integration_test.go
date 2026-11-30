@@ -28,6 +28,9 @@ func TestOwnerAuthorizedSandboxToolExecutesInRootlessContainer(t *testing.T) {
 	policy := controlplane.NewPolicyEngine(store)
 	gateway := controlplane.NewExecutionGateway(store, policy, controlplane.NewApprovalBroker(store, policy), controlplane.NewQuotaManager())
 	task := store.CreateTask(platform.Task{Objective: "run owner-authorized isolated command", AgentID: "parent-orchestrator"})
+	if !store.ClaimTask(task.ID, time.Now().Add(-time.Minute)) {
+		t.Fatal("parent task claim failed")
+	}
 	lease, err := gateway.BeginContext(context.Background(), "parent-orchestrator", task.ID, time.Minute)
 	if err != nil {
 		t.Fatal(err)

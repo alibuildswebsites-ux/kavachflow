@@ -5,12 +5,12 @@ The local MVP is safe for development demonstrations, not production deployment.
 Implemented in the binary:
 
 - server-side default-deny tool policy;
-- owner token protection for mutations;
+- single-owner username/password login with a bounded scrypt password-hash verifier;
 - fail-closed authentication on all API routes outside development;
 - unauthenticated health probes expose only liveness/readiness state, not dependency error details;
-- OIDC/JWKS RS256 bearer-token verification when configured;
-- explicit OIDC owner-subject allowlisting in production;
-- localhost binding and production TLS/OIDC startup gates;
+- opaque Redis-backed owner sessions with `HttpOnly`, `Secure`, `SameSite=Strict` cookies;
+- session-bound CSRF checks, same-origin login checks and per-client login throttling;
+- loopback binding and TLS startup gates;
 - exact, expiring, one-time approval records;
 - secret-pattern rejection before memory persistence;
 - public URL SSRF checks for loopback, private, link-local, reserved, mapped and metadata addresses, plus no-follow provider HTTP clients;
@@ -35,8 +35,7 @@ Production requirements before external exposure:
 - run the PostgreSQL adapter against staging with migrations, transactions and row-level security;
 - use an API/worker login without superuser, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, replication, schema creation, application-table ownership, or migrator-role membership; grant `kavachflow_runtime` and validate it at startup; do not treat a custom session setting as database identity;
 - run Redis Streams workers with consumer recovery and durable leases;
-- configure and verify the production identity provider's MFA claim, key rotation, callback,
-  TLS proxy and session expiry/revocation against staging;
+- validate password rotation, login throttling, TLS proxy trust, session expiry/revocation and Redis failover against staging;
 - run workers in rootless containers with seccomp, read-only mounts and explicit egress;
 - add independent security testing for SSRF redirects, prompt injection, memory poisoning,
   approval replay, cross-agent leakage and sandbox escape;
@@ -46,4 +45,4 @@ Production requirements before external exposure:
 - bind approval use to the exact agent/task lease and verify one-time consumption in staging;
 - independently test the ADK worker handler and require acknowledgement only after durable, gateway-authorized success;
 - test quota retry timing against provider 429 `Retry-After` details and verify model/project limits in staging;
-- replace the development bearer-token path with the selected OIDC login/session UX, MFA and token rotation.
+- keep the development-only bearer-token path disabled on exposed deployments; rotate the owner password and test recovery controls.

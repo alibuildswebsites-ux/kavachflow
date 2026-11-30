@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-//go:embed index.html app.js styles.css
+//go:embed index.html app.js styles.css favicon.svg assets/fonts/*.woff2
 var assets embed.FS
 
 func Handler() http.Handler {

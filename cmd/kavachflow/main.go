@@ -15,10 +15,12 @@ import (
 	"github.com/kavachflow/kavachflow/internal/api"
 	"github.com/kavachflow/kavachflow/internal/auth"
 	"github.com/kavachflow/kavachflow/internal/controlplane"
+	"github.com/kavachflow/kavachflow/internal/credentials"
 	"github.com/kavachflow/kavachflow/internal/dashboard"
 	"github.com/kavachflow/kavachflow/internal/evidence"
 	"github.com/kavachflow/kavachflow/internal/platform"
 	"github.com/kavachflow/kavachflow/internal/queue"
+	"github.com/kavachflow/kavachflow/internal/sandbox"
 	"github.com/kavachflow/kavachflow/internal/webintel"
 	"github.com/redis/go-redis/v9"
 )
@@ -28,8 +30,22 @@ func main() {
 	port := getenv("KAVACHFLOW_PORT", "8080")
 	environment := getenv("KAVACHFLOW_ENV", "development")
 	bindAddress := getenv("KAVACHFLOW_BIND_ADDR", "127.0.0.1")
-	if environment == "production" && (strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_ISSUER")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_AUDIENCE")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_CLIENT_SECRET")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_MFA_CLAIM")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_MFA_VALUE")) == "" || !hasNonEmptyCSV(os.Getenv("KAVACHFLOW_OIDC_SUBJECTS")) || strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_REDIS_ADDR")) == "" || !api.IsValidHTTPSOrigin(strings.TrimSpace(os.Getenv("KAVACHFLOW_PUBLIC_ORIGIN")))) {
-		logger.Error("production startup refused: OIDC issuer, audience, client secret, MFA claim/value, owner subjects, HTTPS public origin, DATABASE_URL and KAVACHFLOW_REDIS_ADDR are required")
+	certFile := strings.TrimSpace(os.Getenv("KAVACHFLOW_TLS_CERT_FILE"))
+	keyFile := strings.TrimSpace(os.Getenv("KAVACHFLOW_TLS_KEY_FILE"))
+	if err := validateTLSMode(environment, bindAddress, certFile, keyFile, os.Getenv("KAVACHFLOW_TLS_TERMINATED")); err != nil {
+		logger.Error("startup refused: invalid TLS deployment mode", "error", err)
+		os.Exit(1)
+	}
+	if strings.TrimSpace(os.Getenv("KAVACHFLOW_OWNER_USERNAME")) == "" || auth.ValidatePasswordHash(os.Getenv("KAVACHFLOW_OWNER_PASSWORD_HASH")) != nil {
+		logger.Error("startup refused: KAVACHFLOW_OWNER_USERNAME and a valid KAVACHFLOW_OWNER_PASSWORD_HASH are required")
+		os.Exit(1)
+	}
+	if !api.IsValidHTTPSOrigin(strings.TrimSpace(os.Getenv("KAVACHFLOW_PUBLIC_ORIGIN"))) {
+		logger.Error("startup refused: KAVACHFLOW_PUBLIC_ORIGIN must be an HTTPS origin")
+		os.Exit(1)
+	}
+	if environment == "production" && (strings.TrimSpace(os.Getenv("DATABASE_URL")) == "" || strings.TrimSpace(os.Getenv("KAVACHFLOW_REDIS_ADDR")) == "") {
+		logger.Error("production startup refused: DATABASE_URL and KAVACHFLOW_REDIS_ADDR are required")
 		os.Exit(1)
 	}
 	if environment != "production" && bindAddress != "127.0.0.1" && bindAddress != "localhost" && os.Getenv("KAVACHFLOW_ALLOW_INSECURE_EXTERNAL_BIND") != "true" {
@@ -47,7 +63,11 @@ func main() {
 		Client:  &http.Client{Timeout: 30 * time.Second},
 	})
 	jinaSearch := webintel.NewJinaSearchProvider(os.Getenv("JINA_API_KEY"), &http.Client{Timeout: 30 * time.Second})
-	geminiSearch := webintel.NewGeminiSearchProvider(os.Getenv("GEMINI_API_KEY"), os.Getenv("KAVACHFLOW_GEMINI_SEARCH_MODEL"), os.Getenv("KAVACHFLOW_GEMINI_SEARCH_ENABLED") == "true", &http.Client{Timeout: 45 * time.Second})
+	geminiSearchModels, geminiSearchEnabled := webintel.ResolveGeminiFreeTierSearchModels(os.Getenv)
+	geminiSearchProviders := make([]webintel.SearchProvider, 0, len(geminiSearchModels))
+	for _, model := range geminiSearchModels {
+		geminiSearchProviders = append(geminiSearchProviders, webintel.NewGeminiSearchProvider(os.Getenv("GEMINI_API_KEY"), model, geminiSearchEnabled, &http.Client{Timeout: 45 * time.Second}))
+	}
 	reach := webintel.NewAgentReachProvider(webintel.AgentReachConfig{
 		Binary:  getenv("KAVACHFLOW_AGENT_REACH_BINARY", "agent-reach"),
 		Timeout: 5 * time.Second,
@@ -117,10 +137,12 @@ func main() {
 	quota.Configure("exa-mcp", 30, 100000, 1000)
 	quota.Configure("jina-search", 100, 100000, 1000)
 	quota.Configure("jina-reader", 20, 100000, 1000)
-	quota.Configure("gemini-search-grounding", 10, 100000, 100)
+	searchRPM, searchRPD := webintel.FreeTierGeminiSearchLimits(getenvInt("KAVACHFLOW_GEMINI_SEARCH_RPM", 10), getenvInt("KAVACHFLOW_GEMINI_SEARCH_RPD", 50))
+	quota.Configure("gemini-search-grounding", searchRPM, 100000, searchRPD)
 	skills := controlplane.NewSkillRegistry(store)
 	gateway := controlplane.NewExecutionGatewayWithRevocations(store, policy, approvals, quota, sharedPolicyState)
-	service := webintel.NewService([]webintel.SearchProvider{exa, jinaSearch, geminiSearch}, []webintel.ContentProvider{jina, exa})
+	searchProviders := append(geminiSearchProviders, webintel.SearchProvider(jinaSearch), exa)
+	service := webintel.NewService(searchProviders, []webintel.ContentProvider{jina, exa})
 	evidenceRegistry, err := evidence.NewPersistentRegistry(context.Background(), store)
 	if err != nil {
 		logger.Error("evidence registry initialization failed", "error", err)
@@ -132,8 +154,8 @@ func main() {
 			return errors.New("global kill switch is active")
 		}
 		project := provider
-		if provider == "gemini-search-grounding" {
-			project = getenv("KAVACHFLOW_GEMINI_PROJECT", "development")
+		if strings.HasPrefix(provider, "gemini-search-grounding/") {
+			project = "gemini-search-grounding"
 		}
 		if !quota.Allow(project, 1000) {
 			return errors.New("provider quota exhausted")
@@ -141,9 +163,13 @@ func main() {
 		return nil
 	})
 	apiServer := api.NewServer(store, policy, approvals, memory, quota, skills)
+	credentialManager, credentialErr := credentials.NewManager([]byte(os.Getenv("KAVACHFLOW_CREDENTIAL_MASTER_KEY")))
+	if credentialErr != nil {
+		logger.Error("credential manager initialization failed", "error", credentialErr)
+		os.Exit(1)
+	}
+	apiServer.SetCredentials(credentialManager)
 	apiServer.PublicOrigin = strings.TrimSuffix(strings.TrimSpace(os.Getenv("KAVACHFLOW_PUBLIC_ORIGIN")), "/")
-	apiServer.RequiredMFAClaim = strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_MFA_CLAIM"))
-	apiServer.RequiredMFAValue = strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_MFA_VALUE"))
 	if redisReady {
 		sessionStore, err := auth.NewRedisSessionStore(redisClient, "kavachflow:sessions")
 		if err != nil {
@@ -154,17 +180,20 @@ func main() {
 			logger.Error("owner session manager initialization failed", "error", err)
 			os.Exit(1)
 		}
-		if issuer := strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_ISSUER")); issuer != "" && strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_CLIENT_SECRET")) != "" && api.IsValidHTTPSOrigin(apiServer.PublicOrigin) {
-			login, err := auth.NewOIDCLogin(issuer, strings.TrimSpace(os.Getenv("KAVACHFLOW_OIDC_AUDIENCE")), os.Getenv("KAVACHFLOW_OIDC_CLIENT_SECRET"), apiServer.PublicOrigin+"/api/session/callback", sessionStore, nil)
-			if err != nil {
-				logger.Error("OIDC authorization-code login configuration failed", "error", err)
-				os.Exit(1)
-			}
-			apiServer.OIDCLogin = login
-		}
 	}
 	apiServer.SetGateway(gateway)
 	apiServer.SetEvidence(evidenceRegistry)
+	projectMerger, projectMergeEnabled, projectMergeErr := parseProjectMergeConfig(os.Getenv)
+	if projectMergeErr != nil {
+		logger.Error("startup refused: invalid project merge configuration", "error", projectMergeErr)
+		os.Exit(1)
+	}
+	if projectMergeEnabled {
+		apiServer.SetProjectMerger(projectMerger)
+		logger.Info("owner-reviewed project merges enabled", "max_artifact_bytes", sandbox.DefaultMaxMergeBytes)
+	} else {
+		logger.Info("project merge application disabled; set KAVACHFLOW_PROJECT_ROOT and KAVACHFLOW_SANDBOX_ARTIFACT_ROOT together to enable owner-reviewed applies")
+	}
 	dispatcherReady := false
 	var eventQueue *queue.RedisQueue
 	if redisReady {
@@ -203,7 +232,13 @@ func main() {
 		}
 		return nil
 	})
-	apiHandler := apiServer.Handler(service, []webintel.HealthProvider{exa, jinaSearch, jina, geminiSearch, reach, browser})
+	searchHealth := make([]webintel.HealthProvider, 0, len(geminiSearchProviders)+5)
+	searchHealth = append(searchHealth, exa, jinaSearch, jina)
+	for _, provider := range geminiSearchProviders {
+		searchHealth = append(searchHealth, provider)
+	}
+	searchHealth = append(searchHealth, reach, browser)
+	apiHandler := apiServer.Handler(service, searchHealth)
 	mux := http.NewServeMux()
 	mux.Handle("/", dashboard.Handler())
 	mux.Handle("/api/", apiHandler)
@@ -219,12 +254,6 @@ func main() {
 		// may fall back serially; keep the response budget above that chain.
 		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  60 * time.Second,
-	}
-	certFile := os.Getenv("KAVACHFLOW_TLS_CERT_FILE")
-	keyFile := os.Getenv("KAVACHFLOW_TLS_KEY_FILE")
-	if environment == "production" && (certFile == "" || keyFile == "") {
-		logger.Error("production startup refused: TLS certificate and key are not configured")
-		os.Exit(1)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -252,6 +281,29 @@ func main() {
 		}()
 		logger.Info("evidence retention enabled", "max_age", retentionConfig.MaxAge.String(), "interval", retentionConfig.Interval.String(), "batch", retentionConfig.Batch)
 	}
+	artifactRetentionConfig, artifactRetentionConfigErr := parseArtifactRetentionConfig(
+		os.Getenv("KAVACHFLOW_SANDBOX_ARTIFACT_RETENTION_MAX_AGE"),
+		os.Getenv("KAVACHFLOW_SANDBOX_ARTIFACT_RETENTION_INTERVAL"),
+		os.Getenv("KAVACHFLOW_SANDBOX_ARTIFACT_RETENTION_BATCH"),
+		environment == "production", projectMergeEnabled,
+	)
+	if artifactRetentionConfigErr != nil {
+		logger.Error("startup refused: invalid sandbox artifact retention policy", "error", artifactRetentionConfigErr)
+		os.Exit(1)
+	}
+	if !artifactRetentionConfig.Enabled {
+		logger.Info("sandbox artifact retention is disabled; set KAVACHFLOW_SANDBOX_ARTIFACT_RETENTION_MAX_AGE to enable an explicit policy")
+	} else {
+		lifecycle := &sandbox.ArtifactLifecycle{Repository: store, Merger: projectMerger}
+		go func() {
+			if err := sandbox.RunArtifactRetention(ctx, lifecycle, artifactRetentionConfig.MaxAge, artifactRetentionConfig.Interval, artifactRetentionConfig.Batch, func(runErr error) {
+				logger.Error("sandbox artifact retention batch failed", "error", runErr)
+			}); err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error("sandbox artifact retention loop stopped", "error", err)
+			}
+		}()
+		logger.Info("sandbox artifact retention enabled", "max_age", artifactRetentionConfig.MaxAge.String(), "interval", artifactRetentionConfig.Interval.String(), "batch", artifactRetentionConfig.Batch)
+	}
 
 	if eventQueue != nil {
 		go queue.RunOutboxPublisher(ctx, store, eventQueue, logger)
@@ -276,15 +328,6 @@ func main() {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
-}
-
-func hasNonEmptyCSV(value string) bool {
-	for _, item := range strings.Split(value, ",") {
-		if strings.TrimSpace(item) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func getenv(key, fallback string) string {

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/kavachflow/kavachflow/internal/controlplane"
+	"github.com/kavachflow/kavachflow/internal/platform"
 	"github.com/kavachflow/kavachflow/internal/sandbox"
 )
 
@@ -70,6 +72,9 @@ func NewBoundSandboxExec(runner SandboxRunner, manager *sandbox.WorkspaceManager
 func (b *BoundSandboxExec) Tool() tool.Tool { return b.tool }
 
 func (b *BoundSandboxExec) run(ctx agent.Context, args SandboxExecArgs) (SandboxExecResult, error) {
+	if err := executionAllowsTool(ctx, "sandbox_exec"); err != nil {
+		return SandboxExecResult{}, controlplane.ErrDenied
+	}
 	return b.execute(ctx, executionLease(ctx), executionTask(ctx), args)
 }
 
@@ -124,6 +129,27 @@ func (b *BoundSandboxExec) execute(ctx context.Context, leaseID, taskID string, 
 	runResult, err := b.runner.RunIsolated(ctx, b.image, workspace, b.manager, command, args.Args...)
 	if err != nil {
 		return SandboxExecResult{}, err
+	}
+	if len(runResult.Artifacts) > 0 {
+		releaseArtifactLock, err := b.manager.AcquireArtifactStoreLock(ctx)
+		if err != nil {
+			return SandboxExecResult{}, fmt.Errorf("lock sandbox artifact store for ownership registration: %w", err)
+		}
+		defer releaseArtifactLock()
+		records := make([]platform.SandboxArtifact, 0, len(runResult.Artifacts))
+		for _, artifact := range runResult.Artifacts {
+			if err := b.manager.VerifyArtifact(ctx, artifact); err != nil {
+				return SandboxExecResult{}, fmt.Errorf("verify sandbox artifact before ownership registration: %w", err)
+			}
+			records = append(records, platform.SandboxArtifact{
+				ID: platform.NewTaskID(), TaskID: taskID, AgentID: lease.AgentID,
+				ArtifactID: artifact.ID, Name: artifact.Name, SHA256: artifact.SHA256,
+				Size: artifact.Size, Status: "active", CreatedAt: time.Now().UTC(),
+			})
+		}
+		if err := b.gateway.RegisterSandboxArtifactsContext(ctx, leaseID, records); err != nil {
+			return SandboxExecResult{}, fmt.Errorf("persist sandbox artifact ownership: %w", err)
+		}
 	}
 	return SandboxExecResult{ExitCode: runResult.Code, Stdout: runResult.Stdout, Stderr: runResult.Stderr, Artifacts: runResult.Artifacts}, nil
 }
