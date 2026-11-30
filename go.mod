@@ -8,7 +8,7 @@ require (
 	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
 	golang.org/x/sys v0.49.0
 	google.golang.org/adk/v2 v2.7.1
-	google.golang.org/genai v1.75.0
+	google.golang.org/genai v1.79.1
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
