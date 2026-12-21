@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible defect in KavachFlow
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not include credentials, personal data, private logs, or details of an unpatched security issue."
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or release
+      description: Provide the Git commit SHA or release version.
+      placeholder: "commit SHA / version"
+    validations:
+      required: true
+  - type: input
+    id: go
+    attributes:
+      label: Go version
+      placeholder: "go version"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, deployment mode, PostgreSQL/Redis versions, and relevant configuration variable names. Do not include secret values.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs
+      description: Remove tokens, passwords, personal data, hostnames, and private paths.
+    validations:
+      required: false

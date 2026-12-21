@@ -140,7 +140,7 @@ The repository is a development-stage implementation, not a production service. 
 - Quota reservations are local estimates. Provider rate limits and usage remain authoritative.
 - Live Gemini behavior, verifier calibration, representative search/citation quality, and external penetration testing remain open validation work.
 
-The detailed implementation and production gate review is maintained in [RESEARCH_REVIEW.md](RESEARCH_REVIEW.md). The broader architecture plan and implementation history are in [plan.md](plan.md).
+The detailed implementation and production gate review is maintained in [RESEARCH_REVIEW.md](RESEARCH_REVIEW.md). The broader architecture plan and implementation history are in [plan.md](plan.md). The project's intended ecosystem role and current evidence are discussed in [ECOSYSTEM.md](ECOSYSTEM.md).
 
 ## Technology
 
@@ -162,6 +162,14 @@ For maintainers with access to the current repository, install Go 1.26.10 or lat
 git clone https://github.com/alibuildswebsites-ux/kavachflow.git
 cd kavachflow
 ```
+
+Run the local HTTP control-plane smoke test. It creates a temporary self-signed certificate and ephemeral development credentials, starts the API on loopback, creates one owner-authorized task, verifies that the task appears in the task list, and cleans up its temporary files:
+
+```bash
+./examples/local-smoke-test.sh
+```
+
+This is a local API smoke test only. It uses in-memory state and does not start the Gemini worker or validate PostgreSQL, Redis, rootless Docker, or production deployment.
 
 Run the unit and package tests:
 
@@ -311,6 +319,7 @@ Never commit API keys, passwords, signing keys, database credentials, session se
 │   ├── docker/
 │   └── redis/
 ├── deploy/
+├── examples/
 └── .github/workflows/
 ```
 
@@ -322,23 +331,27 @@ The next engineering milestones are intentionally focused on evidence and operat
 2. Prove worker execution boundaries on a real rootless-Docker host, including cgroup limits, network denial, artifact lifecycle, and cleanup.
 3. Complete independent testing of authentication, approvals, SSRF handling, memory isolation, prompt-injection boundaries, and sandbox behavior.
 4. Add representative evaluation suites for orchestration reliability, verifier calibration, and source/citation quality.
-5. Publish the external contribution process, maintainer contact, governance expectations, and release policy before opening the project to outside contributors.
+5. Grow an external contributor and maintainer community through reviewed issues, integrations, releases, and reproducible deployments.
 
 ## Contributing
 
-KavachFlow is an early-stage project. Before opening the repository to external contributions, the maintainers must publish an explicit open-source license and contribution guidance. Until that release step is complete, the repository's private visibility and missing license mean that outside contributors should not assume they have permission to reuse or submit code.
-
-Once the project is publicly licensed, the intended contribution workflow is: discuss substantial changes in an issue first, keep pull requests focused, include tests for behavior changes, document security and migration implications, and run the checks listed in [Build and test](#build-and-test). Changes to permissions, approvals, agent capabilities, persistence, sandboxing, or model-provider policy require particular care because they affect the platform's security boundary.
+Contributions are welcome under the project's [Apache-2.0 license](LICENSE). Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request and follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report defects and propose changes through the repository's issue templates. Security-sensitive reports must follow [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Documentation
 
-- [Security boundary and deployment requirements](SECURITY.md)
+- [Contributing guide](CONTRIBUTING.md)
+- [Project governance](GOVERNANCE.md)
+- [Support policy](SUPPORT.md)
+- [Security boundary and vulnerability reporting](SECURITY.md)
 - [Implementation review and production-readiness gates](RESEARCH_REVIEW.md)
+- [Ecosystem role and evidence](ECOSYSTEM.md)
 - [Research, architecture, and implementation plan](plan.md)
+- [Changelog](CHANGELOG.md)
 - [CI workflow](.github/workflows/ci.yml)
+- [Release workflow](.github/workflows/release.yml)
 
-## License and contribution status
+## License and project status
 
-**No `LICENSE` file is currently present in this repository.** The repository is also currently private. It is therefore not yet published as an externally reusable open-source project. Until the maintainers choose and add an explicit license, do not assume permission to use, modify, or redistribute the code.
+KavachFlow's original project source is licensed under the [Apache License, Version 2.0](LICENSE). Third-party dependencies retain their respective licenses; see their upstream projects and package metadata for details.
 
-Before a public open-source release, the maintainers must make the repository public, select and commit an appropriate open-source license, and publish contribution, conduct, security-reporting, and release-maintenance guidance. The current project status should not be represented as broader adoption or production readiness than the available evidence supports.
+The repository is open to public inspection and collaboration under this license. It remains an early-stage project with no published independent adoption or production case studies. A public repository and an open license do not imply production readiness, external security certification, or broad adoption.

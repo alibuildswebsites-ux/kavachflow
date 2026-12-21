@@ -46,3 +46,12 @@ Production requirements before external exposure:
 - independently test the ADK worker handler and require acknowledgement only after durable, gateway-authorized success;
 - test quota retry timing against provider 429 `Retry-After` details and verify model/project limits in staging;
 - keep the development-only bearer-token path disabled on exposed deployments; rotate the owner password and test recovery controls.
+
+
+## Reporting a vulnerability
+
+Do not disclose an unpatched vulnerability in a public issue, discussion, pull request, or commit. Use GitHub's **Security** tab and **Report a vulnerability** private advisory flow for this repository. Include the affected commit or release, impact, preconditions, and a minimal reproduction where safe. Do not include live credentials, personal data, or unrelated production information.
+
+Maintainers will coordinate acknowledgement, reproduction, remediation, and a disclosure timeline according to severity and maintainer capacity. There is currently no guaranteed response-time SLA and no formally supported stable release line. Please include a safe contact path in the private report so maintainers can coordinate follow-up.
+
+Security fixes should be documented in a release or security advisory after a fix is available. Do not imply that a local test suite or this policy is a substitute for independent security testing.
