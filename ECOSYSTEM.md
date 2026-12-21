@@ -43,3 +43,23 @@ Its intended contribution to the ecosystem is a Go implementation that can be st
 The repository contains implementation code and automated tests for task orchestration, tool scoping, approval handling, persistence, queue recovery, and selected sandbox behaviors. Those tests demonstrate local code paths; they are not evidence of external adoption, production suitability, independent security validation, or performance superiority.
 
 The strongest way to validate the project's ecosystem value is through external users, reproducible deployments, integration contributions, issue reports, and independently reviewable operational evidence. The maintainers intend to record that evidence as it becomes available rather than estimate or invent it.
+
+## Standards and ecosystem context
+
+The need for this application-level control layer is reflected in current ecosystem guidance:
+
+- NIST's October 27, 2026 design-tenets discussion for agent identity systems covers distinct agent identity, linked delegation with attenuated scopes, least and zero standing privilege, short-lived and revocable authorization, human-in-the-loop triggers, and signed task mandates. See [NIST: Design Tenets for Agent Identity Management Systems](https://www.nist.gov/blogs/cybersecurity-insights/design-tenets-agent-identity-management-systems).
+- OWASP's 2026 *Excessive Agency* guidance identifies excessive functionality, permissions, and autonomy as causes of agent risk. Its mitigations include minimizing tools and privileges, preserving user authorization across delegated agents, requiring approval for high-impact actions, enforcing authorization outside model reasoning, and monitoring tool use. See [OWASP: LLM03:2026 Excessive Agency](https://genai.owasp.org/llm2026/llm032026-excessive-agency/).
+- OWASP's [Agent Control Standard](https://genai.owasp.org/resource/agent-control-standard-acs/) describes an open approach to runtime policy and control across agent frameworks.
+- Google's [Agents CLI documentation](https://google.github.io/agents-cli/guide/getting-started/) lists ADK Go as a supported agent template and describes scaffolding, evaluation, deployment, and observability workflows. KavachFlow uses ADK Go as its runtime and focuses on the surrounding owner-operated application control plane.
+
+These sources establish that agent identity, authorization, delegation, human oversight, and runtime control are active ecosystem concerns. They do not establish KavachFlow's adoption, impact, compliance, or endorsement. KavachFlow currently implements selected mechanisms that map to some of these concerns: per-task manifests and leases, attenuated tool grants, owner approvals, durable revocation state, task verification, and audit records. The implementation is partial and has not been assessed against NIST or OWASP standards, nor independently certified. The project is an engineering contribution in this problem area—not a claim that it solves the entire agent governance problem.
+
+## Why this is not another agent framework
+
+KavachFlow builds on the existing Google ADK Go runtime rather than replacing it. The intended separation is:
+
+- The agent framework provides model execution, sessions, and agent/tool primitives.
+- KavachFlow provides the application-owned task record, policy authority, owner approval path, bounded delegation context, durable queue handoff, and final human acceptance decision.
+
+That distinction matters for developers who need an agent to work over multiple steps while keeping permissions and completion state outside the model. The project should be evaluated as an early implementation of that layer, alongside other approaches in the ecosystem—not as a universal replacement for ADK, Agents CLI, or other orchestration tools.
