@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kavachflow-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.12
+          cache: true
+      - name: Verify source
+        run: |
+          go test ./...
+          go vet ./...
+          go build -buildvcs=false ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+      - name: Build release archives
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for target in linux-amd64 linux-arm64 darwin-arm64; do
+            IFS='-' read -r GOOS GOARCH <<< "$target"
+            export GOOS GOARCH CGO_ENABLED=0
+            package="kavachflow-${RELEASE_VERSION}-${target}"
+            mkdir -p "dist/${package}/bin" "dist/${package}/infrastructure"
+            go build -trimpath -ldflags='-s -w' -o "dist/${package}/bin/kavachflow" ./cmd/kavachflow
+            go build -trimpath -ldflags='-s -w' -o "dist/${package}/bin/agent-worker" ./cmd/agent-worker
+            go build -trimpath -ldflags='-s -w' -o "dist/${package}/bin/kavachflow-migrate" ./cmd/migrate
+            cp -R infrastructure/database "dist/${package}/infrastructure/database"
+            cp README.md LICENSE SECURITY.md CHANGELOG.md "dist/${package}/"
+            tar -C dist -czf "dist/${package}.tar.gz" "$package"
+            rm -rf "dist/${package}"
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          args=()
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$RELEASE_VERSION" dist/*.tar.gz dist/SHA256SUMS \
+            --verify-tag --generate-notes "${args[@]}"

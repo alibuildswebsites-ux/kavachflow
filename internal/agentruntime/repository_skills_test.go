@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/platform"
-	"github.com/kavachflow/kavachflow/internal/skills"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/skills"
 )
 
 func TestRepositorySkillToolsetExposesOnlyApprovedSkillsAndLoadsInstructions(t *testing.T) {

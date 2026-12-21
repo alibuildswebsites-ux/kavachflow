@@ -14,11 +14,14 @@ import (
 func TestRootlessDockerRunsWithEnforcedIsolationAndExportsArtifacts(t *testing.T) {
 	dockerHost := os.Getenv("KAVACHFLOW_SANDBOX_DOCKER_HOST")
 	image := os.Getenv("KAVACHFLOW_SANDBOX_TEST_IMAGE")
-	if dockerHost == "" || image == "" {
-		if os.Getenv("KAVACHFLOW_REQUIRE_INTEGRATION") == "1" {
-			t.Fatal("KAVACHFLOW_SANDBOX_DOCKER_HOST and KAVACHFLOW_SANDBOX_TEST_IMAGE are required")
+	if dockerHost == "" && image == "" {
+		if os.Getenv("KAVACHFLOW_REQUIRE_ROOTLESS_SANDBOX") == "1" {
+			t.Fatal("rootless Docker integration environment is required")
 		}
-		t.Skip("rootless Docker integration environment not configured")
+		t.Skip("rootless Docker integration environment not configured; set KAVACHFLOW_SANDBOX_DOCKER_HOST and KAVACHFLOW_SANDBOX_TEST_IMAGE to enable")
+	}
+	if dockerHost == "" || image == "" {
+		t.Fatal("KAVACHFLOW_SANDBOX_DOCKER_HOST and KAVACHFLOW_SANDBOX_TEST_IMAGE must be configured together")
 	}
 	workspaceRoot := filepath.Join(t.TempDir(), "workspaces")
 	artifactRoot := filepath.Join(t.TempDir(), "artifacts")

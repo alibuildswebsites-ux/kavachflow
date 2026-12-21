@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kavachflow/kavachflow/internal/orchestration"
-	"github.com/kavachflow/kavachflow/internal/queue"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/orchestration"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/queue"
 )
 
 const (
