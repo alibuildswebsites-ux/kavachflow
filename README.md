@@ -154,6 +154,23 @@ The detailed implementation and production gate review is maintained in [RESEARC
 
 The model provider and the orchestration/control-plane implementation are separate concerns. The current agent runtime is Gemini-based; other model providers are not advertised as supported.
 
+## Latest pre-release
+
+The latest published pre-release is **[`v0.1.0-alpha.1`](https://github.com/alibuildswebsites-ux/kavachflow/releases/tag/v0.1.0-alpha.1)**. It includes source-built archives for:
+
+- Linux x86-64 (`linux-amd64`)
+- Linux ARM64 (`linux-arm64`)
+- macOS Apple silicon (`darwin-arm64`)
+
+Each archive contains the API, agent-worker, migration binary, database migrations, README, license, and security notes. Download the release assets and verify their checksums with:
+
+```bash
+gh release download v0.1.0-alpha.1 --repo alibuildswebsites-ux/kavachflow
+sha256sum -c SHA256SUMS
+```
+
+This is an **alpha** release for development and evaluation, not a production-ready distribution. Review [SECURITY.md](SECURITY.md) and the known limitations above before deploying.
+
 ## Build and test
 
 For maintainers with access to the current repository, install Go 1.26.12 or later, then clone it and enter its directory:
