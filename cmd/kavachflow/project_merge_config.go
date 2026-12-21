@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kavachflow/kavachflow/internal/sandbox"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/sandbox"
 )
 
 func parseProjectMergeConfig(getenv func(string) string) (*sandbox.ProjectMerger, bool, error) {

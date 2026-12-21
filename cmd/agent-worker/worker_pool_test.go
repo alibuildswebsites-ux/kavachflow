@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/queue"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/queue"
 )
 
 func TestProcessBatchRunsTasksInParallelWithinConfiguredBound(t *testing.T) {

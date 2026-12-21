@@ -12,9 +12,9 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/kavachflow/kavachflow/internal/controlplane"
-	"github.com/kavachflow/kavachflow/internal/platform"
-	"github.com/kavachflow/kavachflow/internal/sandbox"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/controlplane"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/sandbox"
 )
 
 var sandboxImageDigest = regexp.MustCompile(`@sha256:[a-fA-F0-9]{64}$`)
