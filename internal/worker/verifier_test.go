@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/controlplane"
-	"github.com/kavachflow/kavachflow/internal/platform"
-	"github.com/kavachflow/kavachflow/internal/queue"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/controlplane"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/queue"
 )
 
 func TestParseVerifierReportRequiresCriterionCoverageAndQuotedEvidence(t *testing.T) {
