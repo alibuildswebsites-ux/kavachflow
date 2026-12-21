@@ -16,7 +16,7 @@ Do not publish credentials, private data, production logs, or details of an unpa
 
 ## Development setup
 
-- Go 1.26.10 or later.
+- Go 1.26.12 or later.
 - PostgreSQl and Redis for integration tests.
 - A disposable test database whose name contains `test` or `ci`.
 

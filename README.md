@@ -144,7 +144,7 @@ The detailed implementation and production gate review is maintained in [RESEARC
 
 ## Technology
 
-- **Language:** Go 1.26.10 or later
+- **Language:** Go 1.26.12 or later
 - **Agent framework:** Google ADK Go v2
 - **Model integration:** Google Gen AI Go SDK / Gemini
 - **Primary persistence:** PostgreSQL
@@ -156,7 +156,7 @@ The model provider and the orchestration/control-plane implementation are separa
 
 ## Build and test
 
-For maintainers with access to the current repository, install Go 1.26.10 or later, then clone it and enter its directory:
+For maintainers with access to the current repository, install Go 1.26.12 or later, then clone it and enter its directory:
 
 ```bash
 git clone https://github.com/alibuildswebsites-ux/kavachflow.git
