@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kavachflow/kavachflow/internal/auth"
-	"github.com/kavachflow/kavachflow/internal/controlplane"
-	"github.com/kavachflow/kavachflow/internal/platform"
-	"github.com/kavachflow/kavachflow/internal/webintel"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/auth"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/controlplane"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/webintel"
 )
 
 const apiTestPasswordHash = "scrypt$16384$8$1$Fyk_tmVOn-GAQhmb2cxpoA$7NIfIlmEDLvX7Fd0_UESVZHCLx7amhPiAchIbTfDWEA"

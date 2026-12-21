@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kavachflow/kavachflow/internal/skills"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/skills"
 )
 
 func TestRuntimePoolRejectsUnapprovedModelsAndInvalidProfilesBeforeInitialization(t *testing.T) {

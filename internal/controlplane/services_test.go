@@ -6,7 +6,7 @@ import (
 
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
 )
 
 func TestPolicyDefaultsToDenyAndAllowsExplicitGrant(t *testing.T) {

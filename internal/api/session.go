@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/auth"
-	"github.com/kavachflow/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/auth"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
 )
 
 const ownerSessionCookie = "kavachflow_owner_session"

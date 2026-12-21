@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
 )
 
 func claimGatewayTask(t *testing.T, store *platform.Store, task platform.Task) {

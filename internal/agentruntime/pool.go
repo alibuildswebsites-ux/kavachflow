@@ -13,7 +13,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kavachflow/kavachflow/internal/skills"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/skills"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/skilltoolset"
 	adkskill "google.golang.org/adk/v2/tool/skilltoolset/skill"

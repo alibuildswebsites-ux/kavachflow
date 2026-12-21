@@ -10,8 +10,8 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/kavachflow/kavachflow/internal/controlplane"
-	"github.com/kavachflow/kavachflow/internal/webintel"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/controlplane"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/webintel"
 )
 
 type SearchArgs struct {
