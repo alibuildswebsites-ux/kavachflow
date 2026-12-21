@@ -16,7 +16,7 @@ import (
 	"google.golang.org/adk/v2/session/database"
 	"google.golang.org/adk/v2/tool"
 
-	"github.com/kavachflow/kavachflow/internal/skills"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/skills"
 	"google.golang.org/genai"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"

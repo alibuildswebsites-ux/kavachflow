@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kavachflow/kavachflow/internal/platform"
-	"github.com/kavachflow/kavachflow/internal/skills"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/skills"
 	"google.golang.org/adk/v2/tool/skilltoolset"
 	adkskill "google.golang.org/adk/v2/tool/skilltoolset/skill"
 )

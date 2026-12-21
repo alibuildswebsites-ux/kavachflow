@@ -10,9 +10,9 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
-	"github.com/kavachflow/kavachflow/internal/controlplane"
-	"github.com/kavachflow/kavachflow/internal/orchestration"
-	"github.com/kavachflow/kavachflow/internal/platform"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/controlplane"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/orchestration"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/platform"
 )
 
 type SendAgentMessageArgs struct {

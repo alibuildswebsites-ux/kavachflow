@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kavachflow/kavachflow/internal/webintel"
+	"github.com/alibuildswebsites-ux/kavachflow/internal/webintel"
 )
 
 type Source struct {
