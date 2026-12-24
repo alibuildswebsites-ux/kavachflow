@@ -38,6 +38,10 @@ The project explores a practical systems problem at the boundary between agent f
 
 Its intended contribution to the ecosystem is a Go implementation that can be studied, tested, forked, and adapted by developers building owner-operated agent systems. The design is deliberately based on existing components and protocols instead of claiming to replace them.
 
+## Reproducible project entry point
+
+The repository includes [`examples/local-smoke-test.sh`](examples/local-smoke-test.sh), which builds and starts the API on loopback HTTPS, checks the dashboard and health endpoint, creates an owner-authorized task, and confirms that the task appears in the API list. The script uses temporary credentials and in-memory state; it does not start a model worker or claim an end-to-end Gemini deployment. The same source tree is exercised by the GitHub Actions test, race, database/queue integration, static-analysis, vulnerability-scan, and build jobs. These artifacts let an evaluator inspect a concrete control-plane path and reproduce part of the project's behavior without relying on adoption claims.
+
 ## Current evidence and limitations
 
 The repository contains implementation code and automated tests for task orchestration, tool scoping, approval handling, persistence, queue recovery, and selected sandbox behaviors. Those tests demonstrate local code paths; they are not evidence of external adoption, production suitability, independent security validation, or performance superiority.

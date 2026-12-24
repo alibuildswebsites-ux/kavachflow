@@ -15,7 +15,7 @@ Implemented in the binary:
 - secret-pattern rejection before memory persistence;
 - public URL SSRF checks for loopback, private, link-local, reserved, mapped and metadata addresses, plus no-follow provider HTTP clients;
 - provider health visibility and no paid fallback;
-- append-only in-process audit events;
+- PostgreSQL-backed audit records; the supported runtime role is granted read/insert access rather than update/delete access. This is an application/database permission boundary, not tamper-proof or immutable storage against privileged database administrators;
 - browser provider disabled until isolated browser policy is configured.
 - agent sandbox policy validation requiring rootless Docker, an allowlisted digest-pinned image,
   a workspace confined beneath an explicit root, no network, read-only root, built-in seccomp,
