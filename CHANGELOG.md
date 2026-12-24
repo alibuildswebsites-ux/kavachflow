@@ -19,4 +19,6 @@ Notable changes to KavachFlow are recorded here. This project is pre-release; ve
 - Fixed the CI contract so PostgreSQL/Redis integration requirements do not incorrectly require a host-level rootless Docker daemon.
 - Upgraded `golang.org/x/net` to `v0.64.0` after `govulncheck` reported reachable issues in `v0.62.0`; the follow-up scan reported no vulnerabilities.
 - Added a local API smoke-test example.
+- Added a dated, evidence-linked maintainer activity record and clarified the reproducible ecosystem entry point.
+- Corrected contribution/security documentation and aligned the release workflow with the current pinned Go setup action.
 - Removed the committed build executable from source control; binaries should be produced from source or published as versioned release assets.

@@ -358,6 +358,7 @@ Contributions are welcome under the project's [Apache-2.0 license](LICENSE). Ple
 
 - [Contributing guide](CONTRIBUTING.md)
 - [Project governance](GOVERNANCE.md)
+- [Maintainers and verified activity history](MAINTAINERS.md)
 - [Support policy](SUPPORT.md)
 - [Security boundary and vulnerability reporting](SECURITY.md)
 - [Implementation review and production-readiness gates](RESEARCH_REVIEW.md)

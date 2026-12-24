@@ -8,7 +8,7 @@ The project is not currently a foundation, standards body, or multi-vendor conso
 
 ## Maintainers
 
-The GitHub repository owner and people explicitly granted maintainer or write permissions are the project's maintainers. The current maintainer roster is the one shown by GitHub; this document does not imply that additional maintainers or reviewers have been appointed.
+The GitHub repository owner and people explicitly granted maintainer or write permissions are the project's maintainers. The current maintainer roster, permissions, and dated activity record are documented in [MAINTAINERS.md](MAINTAINERS.md) and can be checked against GitHub. This document does not imply that additional maintainers or reviewers have been appointed.
 
 Maintainers are responsible for:
 
